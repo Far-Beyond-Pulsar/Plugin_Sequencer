@@ -1,0 +1,40 @@
+[package]
+name = "sequencer_editor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MPL-2.0"
+description = "The sequencer timeline (pulsar.sequencer): edits .sequence files and previews them in the open level"
+
+[dependencies]
+profiling = { workspace = true }
+gpui-ce = { workspace = true }
+ui = { workspace = true }
+ui_level_editor = { workspace = true }
+plugin_editor_api = { workspace = true, features = ["editor"] }
+plugin_manager = { workspace = true }
+engine_backend = { workspace = true }
+editor_task_queue = { workspace = true }
+ui_common = { workspace = true }
+ui_helio_viewport = { workspace = true }
+pulsar_plugins = { workspace = true }
+wgpu = { workspace = true }
+image = { workspace = true }
+smallvec = { workspace = true }
+engine_fs = { workspace = true }
+engine_state = { workspace = true }
+ui_core = { workspace = true }
+ui_gpu_canvas = { workspace = true }
+pulsar_reflection = { workspace = true }
+pulsar_scenedb = { workspace = true }
+pulsar_scene_model = { workspace = true }
+pulsar_world_registry = { workspace = true }
+sequencer_format = { path = "../format" }
+sequencer_runtime = { path = "../runtime", features = ["editor"] }
+glam = { workspace = true }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

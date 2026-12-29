@@ -1,0 +1,383 @@
+//! Where things are on the timeline. Pure, so hit testing is tested.
+
+use std::collections::HashSet;
+
+use sequencer_format::{Id, Sequence, Tick, TrackData, TICKS_PER_SECOND};
+
+pub const LABEL_WIDTH: f32 = 330.0;
+pub const RULER_HEIGHT: f32 = 30.0;
+/// The filmstrip of what the sequence shows.
+pub const STRIP_HEIGHT: f32 = 76.0;
+pub const CUTS_HEIGHT: f32 = 30.0;
+/// Everything above the rows.
+pub const HEAD_HEIGHT: f32 = RULER_HEIGHT + STRIP_HEIGHT + CUTS_HEIGHT;
+/// The overview strip under the rows.
+pub const NAV_HEIGHT: f32 = 22.0;
+pub const ROW_HEIGHT: f32 = 26.0;
+pub const CURVE_HEIGHT: f32 = 128.0;
+/// How close to a key or a cut the pointer counts as on it.
+const GRAB: f32 = 6.0;
+
+/// The visible span: `start` at the left edge, `scale` pixels a tick.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    pub start: f64,
+    pub scale: f64,
+}
+
+impl View {
+    pub fn fit(duration: Tick, width: f32) -> Self {
+        let pad = f64::from(width.max(100.0)) * 0.03;
+        let scale = (f64::from(width.max(100.0)) - 2.0 * pad) / duration.max(1) as f64;
+        Self {
+            start: -pad / scale,
+            scale,
+        }
+    }
+
+    pub fn x(&self, t: Tick) -> f32 {
+        ((t as f64 - self.start) * self.scale) as f32
+    }
+
+    pub fn tick(&self, x: f32) -> Tick {
+        (self.start + f64::from(x) / self.scale).round() as Tick
+    }
+
+    /// Zoom by `factor` (over 1 zooms in) keeping the time under `x`.
+    pub fn zoom(&mut self, factor: f64, x: f32) {
+        let anchor = self.start + f64::from(x) / self.scale;
+        let second = TICKS_PER_SECOND as f64;
+        self.scale = (self.scale * factor).clamp(2.0 / second, 4000.0 / second);
+        self.start = anchor - f64::from(x) / self.scale;
+    }
+
+    pub fn pan(&mut self, pixels: f32) {
+        self.start += f64::from(pixels) / self.scale;
+    }
+
+    /// A ruler step in ticks, a whole number of frames or seconds, at least
+    /// `pixels` wide.
+    pub fn step(&self, frame: Tick, pixels: f32) -> Tick {
+        let second = TICKS_PER_SECOND;
+        [1, 2, 5, 10]
+            .map(|n| n * frame)
+            .into_iter()
+            .chain([1, 2, 5, 10, 15, 30, 60, 120, 300, 600].map(|n| n * second))
+            .find(|step| (*step as f64 * self.scale) as f32 >= pixels)
+            .unwrap_or(1800 * second)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    Object(Id),
+    Track(Id),
+}
+
+/// A row and where it is, `top` measured from the first row's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lane {
+    pub row: Row,
+    pub top: f32,
+    pub height: f32,
+}
+
+/// Which rows are shown, and how.
+#[derive(Default)]
+pub struct Rows {
+    /// Property tracks shown as curves.
+    pub curves: HashSet<Id>,
+    /// Objects whose tracks are folded away.
+    pub collapsed: HashSet<Id>,
+    /// Only rows whose names contain this.
+    pub filter: String,
+}
+
+/// What a track is called in the list and matched by the search.
+pub fn track_name(data: &TrackData) -> String {
+    match data {
+        TrackData::Property {
+            component,
+            property,
+            ..
+        } => format!("{component} {property}"),
+        TrackData::Events(events) => events.first().map_or_else(
+            || "Events".into(),
+            |e| format!("{} {}", e.component, e.method),
+        ),
+    }
+}
+
+/// The rows in order.
+pub fn lanes(sequence: &Sequence, rows: &Rows) -> Vec<Lane> {
+    let mut lanes = Vec::new();
+    let mut top = 0.0;
+    let mut push = |row, height| {
+        lanes.push(Lane { row, top, height });
+        top += height;
+    };
+    let filter = rows.filter.to_lowercase();
+    for binding in &sequence.bindings {
+        let named = binding.name.to_lowercase().contains(&filter);
+        let tracks: Vec<_> = sequence
+            .tracks
+            .iter()
+            .filter(|t| t.binding == binding.id)
+            .filter(|t| named || track_name(&t.data).to_lowercase().contains(&filter))
+            .collect();
+        if !named && tracks.is_empty() {
+            continue;
+        }
+        push(Row::Object(binding.id), ROW_HEIGHT);
+        if rows.collapsed.contains(&binding.id) && filter.is_empty() {
+            continue;
+        }
+        for track in tracks {
+            let curve =
+                rows.curves.contains(&track.id) && value_range(sequence, track.id).is_some();
+            push(
+                Row::Track(track.id),
+                if curve { CURVE_HEIGHT } else { ROW_HEIGHT },
+            );
+        }
+    }
+    lanes
+}
+
+pub fn height(lanes: &[Lane]) -> f32 {
+    lanes.last().map_or(0.0, |l| l.top + l.height)
+}
+
+/// The values a curve lane shows, padded; `None` for a track with no numbers.
+pub fn value_range(sequence: &Sequence, track: Id) -> Option<(f64, f64)> {
+    let TrackData::Property { keys, .. } = &sequence.track(track)?.data else {
+        return None;
+    };
+    let (low, high) = keys
+        .iter()
+        .flat_map(|k| k.value.channels())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), v| {
+            (low.min(*v), high.max(*v))
+        });
+    if low > high {
+        return None;
+    }
+    let pad = ((high - low) * 0.15).max(0.5);
+    Some((low - pad, high + pad))
+}
+
+/// Where `value` is drawn in a lane `height` tall.
+pub fn value_y(value: f64, (low, high): (f64, f64), height: f32) -> f32 {
+    height - ((value - low) / (high - low)) as f32 * height
+}
+
+/// The ids and times of a track's keys or events.
+pub fn keys_of(sequence: &Sequence, track: Id) -> Vec<(Id, Tick)> {
+    match sequence.track(track).map(|t| &t.data) {
+        Some(TrackData::Property { keys, .. }) => keys.iter().map(|k| (k.id, k.t)).collect(),
+        Some(TrackData::Events(events)) => events.iter().map(|e| (e.id, e.t)).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Each key's points in a lane `lane`: one at the middle of a dope lane, one
+/// a channel in a curve lane. `y` is measured from the first row's top.
+pub fn points(sequence: &Sequence, view: View, lane: Lane) -> Vec<(Id, Option<usize>, f32, f32)> {
+    let track = match lane.row {
+        Row::Track(track) => track,
+        // An object's row gathers the keys of all its tracks.
+        Row::Object(binding) => {
+            let y = lane.top + lane.height * 0.5;
+            return sequence
+                .tracks
+                .iter()
+                .filter(|t| t.binding == binding)
+                .flat_map(|t| keys_of(sequence, t.id))
+                .map(|(id, t)| (id, None, view.x(t), y))
+                .collect();
+        }
+    };
+    let range = value_range(sequence, track).filter(|_| lane.height > ROW_HEIGHT);
+    let Some(range) = range else {
+        let y = lane.top + lane.height * 0.5;
+        return keys_of(sequence, track)
+            .into_iter()
+            .map(|(id, t)| (id, None, view.x(t), y))
+            .collect();
+    };
+    let Some(TrackData::Property { keys, .. }) = sequence.track(track).map(|t| &t.data) else {
+        return Vec::new();
+    };
+    keys.iter()
+        .flat_map(|key| {
+            key.value
+                .channels()
+                .iter()
+                .enumerate()
+                .map(move |(channel, v)| {
+                    let y = lane.top + value_y(*v, range, lane.height);
+                    (key.id, Some(channel), view.x(key.t), y)
+                })
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hit {
+    Ruler,
+    /// The boundary that starts shot `index`.
+    Cut(usize),
+    Shot(usize),
+    CutLane,
+    /// A key, and the channel grabbed in a curve lane.
+    Key(Id, Option<usize>),
+    /// Every key of an object at one time.
+    Keys(Vec<Id>),
+    Row(Row),
+    Empty,
+}
+
+/// What is at `(x, y)` in the lanes, `scroll` pixels of rows scrolled off.
+pub fn hit(sequence: &Sequence, rows: &Rows, view: View, x: f32, y: f32, scroll: f32) -> Hit {
+    // The filmstrip scrubs like the ruler.
+    if y < RULER_HEIGHT + STRIP_HEIGHT {
+        return Hit::Ruler;
+    }
+    if y < HEAD_HEIGHT {
+        let boundary = sequence
+            .shots
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, s)| (view.x(s.start) - x).abs() <= GRAB);
+        if let Some((index, _)) = boundary {
+            return Hit::Cut(index);
+        }
+        let t = view.tick(x);
+        return (0..sequence.shots.len())
+            .find(|&i| t >= sequence.shots[i].start && t < sequence.shot_end(i))
+            .map_or(Hit::CutLane, Hit::Shot);
+    }
+    let y = y - HEAD_HEIGHT + scroll;
+    let Some(lane) = lanes(sequence, rows)
+        .into_iter()
+        .find(|l| y >= l.top && y < l.top + l.height)
+    else {
+        return Hit::Empty;
+    };
+    if matches!(lane.row, Row::Object(_)) {
+        let found: Vec<Id> = points(sequence, view, lane)
+            .into_iter()
+            .filter(|(_, _, px, _)| (px - x).abs() <= GRAB)
+            .map(|(id, ..)| id)
+            .collect();
+        return if found.is_empty() {
+            Hit::Row(lane.row)
+        } else {
+            Hit::Keys(found)
+        };
+    }
+    let curve = lane.height > ROW_HEIGHT;
+    points(sequence, view, lane)
+        .into_iter()
+        .map(|(id, channel, px, py)| {
+            // A dope key is grabbed anywhere down its row.
+            let dy = if curve { py - y } else { 0.0 };
+            (id, channel, (px - x).hypot(dy))
+        })
+        .filter(|(.., d)| *d <= GRAB)
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map_or(Hit::Row(lane.row), |(id, channel, _)| Hit::Key(id, channel))
+}
+
+/// The keys inside a box dragged over the rows, `y` measured as in [`hit`].
+pub fn keys_in(
+    sequence: &Sequence,
+    rows: &Rows,
+    view: View,
+    (x0, y0): (f32, f32),
+    (x1, y1): (f32, f32),
+    scroll: f32,
+) -> Vec<Id> {
+    let (left, right) = (x0.min(x1), x0.max(x1));
+    let origin = HEAD_HEIGHT - scroll;
+    let (top, bottom) = (y0.min(y1) - origin, y0.max(y1) - origin);
+    let mut ids: Vec<Id> = lanes(sequence, rows)
+        .into_iter()
+        .filter(|lane| matches!(lane.row, Row::Track(_)))
+        .flat_map(|lane| points(sequence, view, lane))
+        .filter(|(_, _, x, y)| (left..=right).contains(x) && (top..=bottom).contains(y))
+        .map(|(id, ..)| id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use sequencer_format::{Target, Value};
+
+    use super::*;
+
+    #[test]
+    fn zoom_keeps_the_time_under_the_pointer() {
+        let mut view = View::fit(10 * TICKS_PER_SECOND, 800.0);
+        let before = view.tick(300.0);
+        view.zoom(2.0, 300.0);
+        assert!((view.tick(300.0) - before).abs() <= 1);
+    }
+
+    #[test]
+    fn keys_cuts_and_rows_are_found_where_they_are_drawn() {
+        let mut seq = Sequence::new("t");
+        let a = seq.add_binding("A", Target::Object("a".into()));
+        let b = seq.add_binding("B", Target::Object("b".into()));
+        let track = seq.add_track(
+            a,
+            TrackData::Property {
+                component: "Transform".into(),
+                property: "position".into(),
+                keys: Vec::new(),
+            },
+        );
+        let key = seq
+            .set_key(track, TICKS_PER_SECOND, Value::Vector(vec![0.0, 5.0, 10.0]))
+            .unwrap();
+        seq.punch_camera(0, a);
+        seq.punch_camera(4 * TICKS_PER_SECOND, b);
+        let view = View::fit(seq.duration, 800.0);
+        let none = Rows::default();
+        let x = view.x(TICKS_PER_SECOND);
+        let rows_top = HEAD_HEIGHT;
+        let track_y = rows_top + 1.5 * ROW_HEIGHT;
+        assert_eq!(hit(&seq, &none, view, x, track_y, 0.0), Hit::Key(key, None));
+        assert_eq!(
+            hit(&seq, &none, view, x + 40.0, track_y, 0.0),
+            Hit::Row(Row::Track(track))
+        );
+        let cut_y = RULER_HEIGHT + STRIP_HEIGHT + 10.0;
+        let cut_x = view.x(4 * TICKS_PER_SECOND);
+        assert_eq!(hit(&seq, &none, view, cut_x, cut_y, 0.0), Hit::Cut(1));
+        assert_eq!(hit(&seq, &none, view, x, cut_y, 0.0), Hit::Shot(0));
+        assert_eq!(
+            keys_in(&seq, &none, view, (0.0, rows_top), (800.0, 900.0), 0.0),
+            [key]
+        );
+        // An object's row finds its tracks' keys.
+        assert_eq!(
+            hit(&seq, &none, view, x, rows_top + 5.0, 0.0),
+            Hit::Keys(vec![key])
+        );
+        // In a curve lane each channel is its own point.
+        let curves = Rows {
+            curves: HashSet::from([track]),
+            ..Rows::default()
+        };
+        let range = value_range(&seq, track).unwrap();
+        let y = rows_top + ROW_HEIGHT + value_y(5.0, range, CURVE_HEIGHT);
+        assert_eq!(hit(&seq, &curves, view, x, y, 0.0), Hit::Key(key, Some(1)));
+    }
+}

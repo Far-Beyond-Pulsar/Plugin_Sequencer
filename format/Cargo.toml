@@ -1,0 +1,14 @@
+[package]
+name = "sequencer_format"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MPL-2.0"
+description = "The .sequence asset (pulsar.sequencer): tracks, bindings, camera cuts, evaluation and edits"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

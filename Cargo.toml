@@ -1,0 +1,34 @@
+[package]
+name = "sequencer_plugin"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MPL-2.0"
+description = "Sequencer (`pulsar.sequencer`): the plugin's root crate, the one place it registers what it contributes"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The plugin as a library of its own, loaded by the editor from plugins/editor:
+# cargo build -p <this package> --release --features dll
+dll = ["editor", "dep:plugin_editor_api", "plugin_editor_api/editor", "plugin_editor_api/shared-dylibs"]
+# The timeline editor and the file type. A game links the root without it.
+editor = ["dep:sequencer_editor", "dep:plugin_manager", "dep:ui_level_editor", "sequencer_runtime/editor"]
+
+[dependencies]
+plugin_editor_api = { workspace = true, optional = true }
+pulsar_plugins = { workspace = true }
+plugin_manager = { workspace = true, optional = true }
+ui_level_editor = { workspace = true, optional = true }
+sequencer_format = { path = "format" }
+sequencer_runtime = { path = "runtime" }
+sequencer_editor = { path = "editor", optional = true }
+# The engine seams the plugin registers into.
+engine_backend = { path = "../../../crates/core/engine_backend", default-features = false, features = ["render"] }
+pulsar_world_registry = { workspace = true }
+pulsar_script_vm = { workspace = true }
+inventory = { workspace = true }
+
+[lints]
+workspace = true

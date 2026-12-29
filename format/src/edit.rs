@@ -1,0 +1,238 @@
+//! The edits the timeline makes. Each keeps the ordering invariants; undo is
+//! a clone of the sequence taken before the edit.
+
+use crate::{Id, Interp, Key, Marker, Sequence, Shot, Target, Tick, Track, TrackData, Value};
+
+impl Sequence {
+    pub fn add_binding(&mut self, name: impl Into<String>, target: Target) -> Id {
+        let id = self.alloc_id();
+        self.bindings.push(crate::Binding {
+            id,
+            name: name.into(),
+            target,
+        });
+        id
+    }
+
+    pub fn add_track(&mut self, binding: Id, data: TrackData) -> Id {
+        let id = self.alloc_id();
+        self.tracks.push(Track {
+            id,
+            binding,
+            muted: false,
+            locked: false,
+            window: None,
+            data,
+        });
+        id
+    }
+
+    pub fn remove_track(&mut self, id: Id) {
+        self.tracks.retain(|t| t.id != id);
+    }
+
+    /// Set the key of property track `track` at `t`, adding it if there is
+    /// none. `None` for a missing, locked or non-property track.
+    pub fn set_key(&mut self, track: Id, t: Tick, value: Value) -> Option<Id> {
+        let id = self.alloc_id();
+        let track = self.tracks.iter_mut().find(|tr| tr.id == track)?;
+        if track.locked {
+            return None;
+        }
+        let TrackData::Property { keys, .. } = &mut track.data else {
+            return None;
+        };
+        let interp = if value.channels().is_empty() {
+            Interp::Step
+        } else {
+            Interp::Auto
+        };
+        match keys.binary_search_by_key(&t, |k| k.t) {
+            Ok(i) => {
+                keys[i].value = value;
+                Some(keys[i].id)
+            }
+            Err(i) => {
+                keys.insert(
+                    i,
+                    Key {
+                        id,
+                        t,
+                        value,
+                        interp,
+                    },
+                );
+                Some(id)
+            }
+        }
+    }
+
+    /// Move the keys and events in `ids` by `delta`, clamped to the sequence.
+    /// A moved key replaces one it lands on.
+    pub fn move_keys(&mut self, ids: &[Id], delta: Tick) {
+        let duration = self.duration;
+        for track in self.tracks.iter_mut().filter(|t| !t.locked) {
+            match &mut track.data {
+                TrackData::Property { keys, .. } => {
+                    let mut moved = Vec::new();
+                    keys.retain(|k| {
+                        let selected = ids.contains(&k.id);
+                        if selected {
+                            moved.push(k.clone());
+                        }
+                        !selected
+                    });
+                    for mut key in moved {
+                        key.t = (key.t + delta).clamp(0, duration);
+                        match keys.binary_search_by_key(&key.t, |k| k.t) {
+                            Ok(i) => keys[i] = key,
+                            Err(i) => keys.insert(i, key),
+                        }
+                    }
+                }
+                TrackData::Events(events) => {
+                    for event in events.iter_mut().filter(|e| ids.contains(&e.id)) {
+                        event.t = (event.t + delta).clamp(0, duration);
+                    }
+                    events.sort_by_key(|e| e.t);
+                }
+            }
+        }
+    }
+
+    /// Add `delta` to channel `channel` of the property keys in `ids`.
+    pub fn offset_keys(&mut self, ids: &[Id], channel: usize, delta: f64) {
+        for track in self.tracks.iter_mut().filter(|t| !t.locked) {
+            if let TrackData::Property { keys, .. } = &mut track.data {
+                for key in keys.iter_mut().filter(|k| ids.contains(&k.id)) {
+                    key.value = key.value.offset(channel, delta);
+                }
+            }
+        }
+    }
+
+    pub fn delete_keys(&mut self, ids: &[Id]) {
+        for track in self.tracks.iter_mut().filter(|t| !t.locked) {
+            match &mut track.data {
+                TrackData::Property { keys, .. } => keys.retain(|k| !ids.contains(&k.id)),
+                TrackData::Events(events) => events.retain(|e| !ids.contains(&e.id)),
+            }
+        }
+    }
+
+    pub fn set_interp(&mut self, ids: &[Id], interp: Interp) {
+        for track in self.tracks.iter_mut().filter(|t| !t.locked) {
+            if let TrackData::Property { keys, .. } = &mut track.data {
+                for key in keys.iter_mut().filter(|k| ids.contains(&k.id)) {
+                    key.interp = interp;
+                }
+            }
+        }
+    }
+
+    // ── Camera cuts ─────────────────────────────────────────────────────
+
+    /// Cut to `camera` from `t` until the next cut (live switching). The first
+    /// cut of a sequence covers it from the start.
+    pub fn punch_camera(&mut self, t: Tick, camera: Id) {
+        let t = self.snap(t).clamp(0, self.duration - 1);
+        let index = self.shots.partition_point(|s| s.start <= t);
+        let Some(current) = index.checked_sub(1).map(|i| &mut self.shots[i]) else {
+            let id = self.alloc_id();
+            self.shots.push(Shot {
+                id,
+                start: 0,
+                camera,
+            });
+            return;
+        };
+        if current.camera == camera {
+            return;
+        }
+        if current.start == t {
+            current.camera = camera;
+        } else {
+            let id = self.alloc_id();
+            self.shots.insert(
+                index,
+                Shot {
+                    id,
+                    start: t,
+                    camera,
+                },
+            );
+        }
+        self.merge_shots();
+    }
+
+    /// Split the shot under `t`, so its second half can change camera.
+    pub fn split_shot(&mut self, t: Tick) {
+        let index = self.shots.partition_point(|s| s.start <= t);
+        if index == 0 || t >= self.duration || self.shots[index - 1].start == t {
+            return;
+        }
+        let camera = self.shots[index - 1].camera;
+        let id = self.alloc_id();
+        self.shots.insert(
+            index,
+            Shot {
+                id,
+                start: t,
+                camera,
+            },
+        );
+    }
+
+    /// Move the cut that starts shot `index`, keeping both neighbours at least
+    /// a frame long.
+    pub fn roll_cut(&mut self, index: usize, t: Tick) {
+        if index == 0 || index >= self.shots.len() {
+            return;
+        }
+        let frame = self.ticks_per_frame();
+        let low = self.shots[index - 1].start + frame;
+        let high = self.shot_end(index) - frame;
+        if low <= high {
+            self.shots[index].start = t.clamp(low, high);
+        }
+    }
+
+    /// Remove a shot; its neighbour takes over the time.
+    pub fn delete_shot(&mut self, index: usize) {
+        if index >= self.shots.len() {
+            return;
+        }
+        self.shots.remove(index);
+        if let Some(first) = self.shots.first_mut() {
+            first.start = 0;
+        }
+    }
+
+    /// Join neighbouring shots that show the same camera.
+    fn merge_shots(&mut self) {
+        self.shots
+            .dedup_by(|later, earlier| later.camera == earlier.camera);
+    }
+
+    pub fn add_marker(&mut self, t: Tick, name: impl Into<String>) -> Id {
+        let id = self.alloc_id();
+        let index = self.markers.partition_point(|m| m.t <= t);
+        self.markers.insert(
+            index,
+            Marker {
+                id,
+                t,
+                name: name.into(),
+            },
+        );
+        id
+    }
+
+    /// Change the length; keys, cuts and markers past the end are kept but the
+    /// cuts beyond it are dropped, as they could never show.
+    pub fn set_duration(&mut self, duration: Tick) {
+        self.duration = duration.max(self.ticks_per_frame());
+        let end = self.duration;
+        self.shots.retain(|s| s.start < end);
+    }
+}

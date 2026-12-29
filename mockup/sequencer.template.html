@@ -1,0 +1,1207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulsar Sequencer mockup</title>
+<style>
+/* Values from themes/default.json, "Default Dark". */
+:root{--bg:#0a0a0a;--secondary:#171717;--hover:#262626;--border:#262626;--fg:#fafafa;--muted:#737373;--soft:#d4d4d4;
+--primary:#fafafa;--primary-fg:#171717;--blue:#3b82f6;--sel:#1d4ed8;--sel-bg:#1e40af33;--red:#ef4444;--yellow:#eab308;--green:#22c55e;--radius:6px;
+--ui:"Segoe UI",system-ui,sans-serif;--mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);font:14px var(--ui);user-select:none}
+#app{display:flex;flex-direction:column;height:100%}
+svg.i{width:14px;height:14px;flex:none}
+.tabs{height:30px;display:flex;align-items:stretch;background:var(--secondary);border-bottom:1px solid var(--border);flex:none}
+.tab{display:flex;align-items:center;gap:6px;padding:0 12px;font-size:12px;color:var(--soft);border-right:1px solid var(--border)}
+.tab.on{background:var(--bg);color:var(--fg)}
+.bar{height:38px;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--border);flex:none;white-space:nowrap;overflow:hidden}
+.btn{height:24px;min-width:24px;display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 6px;border:0;border-radius:var(--radius);background:none;color:var(--fg);font:12px var(--ui);cursor:pointer}
+.btn:hover{background:var(--hover)}
+.btn.on{background:var(--hover);box-shadow:inset 0 0 0 1px #404040}
+.btn.primary{background:var(--primary);color:var(--primary-fg);min-width:30px}
+.btn.rec.on{background:#7f1d1d;box-shadow:none}
+.btn:disabled{opacity:.35;cursor:default;background:none}
+.btn:focus-visible{outline:2px solid var(--blue)}
+.div{width:1px;height:18px;background:var(--border);margin:0 6px;flex:none}
+.tc{font:600 17px var(--mono);letter-spacing:.5px;padding:0 10px;height:28px;display:flex;align-items:center;background:var(--secondary);border:1px solid var(--border);border-radius:var(--radius);cursor:text}
+.sub{font:11px var(--mono);color:var(--muted);margin:0 6px}
+.grow{flex:1}
+#top{display:flex;flex:none;height:250px;border-bottom:1px solid var(--border);min-height:0}
+#top.hidden,#grip.hidden{display:none}
+#grip{height:5px;margin:-2px 0 -3px;cursor:ns-resize;z-index:5;flex:none}
+#grip:hover{background:var(--sel)}
+.panel{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--border)}
+.ph{height:28px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px;background:var(--secondary);border-bottom:1px solid var(--border);font-size:12px;font-weight:600}
+.ph span.m{color:var(--muted);font-weight:400}
+.pb{flex:1;position:relative;min-height:0;overflow:hidden}
+.pb>canvas{position:absolute;inset:0;width:100%;height:100%}
+#details{width:270px;border-right:0}
+#details .pb{overflow:auto;padding:8px}
+.f{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}
+.f>label{width:92px;color:var(--muted);flex:none}
+.f input,.f select,.search{flex:1;min-width:0;height:24px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);color:var(--fg);font:12px var(--mono);padding:0 6px}
+.f input:focus,.f select:focus,.search:focus{outline:none;border-color:var(--soft)}
+.path{font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5;word-break:break-word}
+.seg{display:flex;gap:2px;flex:1}
+.seg .btn{flex:1;border:1px solid var(--border);padding:0 2px}
+.hint{color:var(--muted);font-size:12px;line-height:1.6}
+kbd{font:10px var(--mono);border:1px solid #404040;border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--soft)}
+#main{flex:1;display:flex;min-height:0}
+#side{width:330px;flex:none;border-right:1px solid var(--border);display:flex;flex-direction:column;min-width:0}
+.pin{flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;border-bottom:1px solid var(--border);font-size:12px}
+#pinRuler{height:30px;background:var(--secondary)}
+#pinStrip{height:76px;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px}
+#pinCuts{height:30px}
+#rows{flex:1;position:relative;overflow:hidden}
+#rowsIn{position:absolute;left:0;right:0;top:0}
+.row{position:absolute;left:0;right:0;display:flex;align-items:center;gap:4px;padding:0 6px 0 4px;border-bottom:1px solid #1a1a1a;font-size:12px;overflow:hidden}
+.row.obj{background:var(--secondary);font-weight:600}
+.row.sel{background:var(--sel-bg)}
+.row .name{flex:1;min-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .comp{color:var(--muted);font-size:10px}
+.row .val{font:11px var(--mono);color:var(--soft);cursor:ew-resize;padding:1px 4px;border-radius:4px;white-space:nowrap;overflow:hidden;flex:none}
+.row .val:hover{background:var(--hover)}
+.row .t{height:18px;min-width:18px;padding:0;color:var(--muted);font-size:10px;font-weight:700}
+.row .t svg{width:12px;height:12px}
+.row .t.act{color:var(--yellow)}
+.row .quiet{display:none}
+.row:hover .quiet,.row .quiet.act{display:inline-flex}
+.row:hover:not(.obj) .comp{display:none}
+.dot{width:8px;height:8px;border-radius:2px;flex:none}
+#navPad{height:22px;flex:none;border-top:1px solid var(--border);font-size:11px;color:var(--muted);display:flex;align-items:center;padding:0 8px}
+#tl{flex:1;position:relative;min-width:0;overflow:hidden}
+#tl canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
+#status{height:22px;flex:none;border-top:1px solid var(--border);display:flex;align-items:center;gap:14px;padding:0 8px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden}
+#status b{color:var(--soft);font-weight:400}
+.menu{position:fixed;z-index:20;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 10px 30px #000c;padding:4px;min-width:210px;max-height:70vh;overflow:auto;font-size:12px}
+.menu button{display:flex;width:100%;gap:8px;align-items:center;border:0;background:none;color:var(--fg);font:12px var(--ui);padding:5px 8px;border-radius:4px;cursor:pointer;text-align:left}
+.menu button:hover{background:var(--hover)}
+.menu button span{margin-left:auto;color:var(--muted);font:10px var(--mono);padding-left:16px}
+.menu .h{padding:6px 8px 2px;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.6px}
+.menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
+.recording #tl{box-shadow:inset 0 0 0 2px var(--red)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="tabs" id="tabs"></div>
+  <div class="bar" id="bar"></div>
+  <div id="top">
+    <div class="panel" style="flex:3"><div class="ph">Program<span class="m" id="progInfo"></span></div><div class="pb"><canvas id="program"></canvas></div></div>
+    <div class="panel" style="flex:2"><div class="ph">Cameras<span class="m">click or press 1–3 to cut live</span></div><div class="pb"><canvas id="bank"></canvas></div></div>
+    <div class="panel" id="details"><div class="ph">Details</div><div class="pb" id="det"></div></div>
+  </div>
+  <div id="grip"></div>
+  <div id="main">
+    <div id="side">
+      <div class="pin" id="pinRuler"><input class="search" id="search" placeholder="Search tracks" aria-label="Search tracks"></div>
+      <div class="pin" id="pinStrip"></div>
+      <div class="pin" id="pinCuts"></div>
+      <div id="rows"><div id="rowsIn"></div></div>
+      <div id="navPad">Overview</div>
+    </div>
+    <div id="tl"><canvas id="cv" tabindex="0" aria-label="Timeline"></canvas></div>
+  </div>
+  <div id="status"></div>
+</div>
+<script>
+"use strict";
+const ICONS = /*ICONS*/{};
+const icon = n => ICONS[n] || "";
+const $ = s => document.querySelector(s);
+const clamp = (v,a,b) => Math.min(b, Math.max(a, v));
+const lerp = (a,b,t) => a + (b-a)*t;
+const smooth = x => x*x*(3-2*x);
+
+/* ───────────────────────── Sample sequence ───────────────────────── */
+let uid = 0; const nid = () => ++uid;
+const HUE = {camA:"#4f9de8",camB:"#e8954f",camC:"#c46be0"};
+function makeSequence(){
+  const objects=[], tracks=[];
+  const obj=(name,kind,color)=>{objects.push({id:nid(),name,kind,color,collapsed:false});return objects.length-1};
+  const track=(o,comp,name,type,extra)=>{tracks.push({id:nid(),obj:o,comp,name,type,muted:false,solo:false,locked:false,curves:false,...extra});};
+  const prop=(o,comp,name,kind,role,keys,opt={})=>{
+    const interp = (kind==="bool"||kind==="enum") ? "step" : "auto";
+    track(o,comp,name,"prop",{kind,role,...opt,keys:keys.map(([t,v])=>({id:nid(),t,v:Array.isArray(v)?v.slice():[v],i:interp}))});
+  };
+  const clips=list=>list.map(([name,s,e,fi,fo,len])=>({id:nid(),name,s,e,fi,fo,len}));
+
+  const a=obj("CineCam A · Wide","camera",HUE.camA);
+  prop(a,"Transform","position","vec3","camPos",[[0,[-7,2.6,9]],[6,[-3,2,8]],[13,[2,3.4,9.5]],[20,[6,4.5,10]]]);
+  prop(a,"CineCamera","look_at","vec3","camAim",[[0,[0,1,0]],[20,[1,1.2,-1]]]);
+  prop(a,"CameraLensComponent","focal_length_mm","float","focal",[[0,24],[6,32],[13,28]],{min:12,max:200,unit:"mm"});
+  const b=obj("CineCam B · Close","camera",HUE.camB);
+  prop(b,"Transform","position","vec3","camPos",[[3,[1.4,1.5,3.6]],[9,[2.6,1.6,2.6]],[16,[-1,1.4,2.2]]]);
+  prop(b,"CineCamera","look_at","vec3","camAim",[[3,[-1.8,1.2,0]],[9,[0,1.3,0]],[16,[1.6,1.3,-1]]]);
+  prop(b,"CameraLensComponent","focal_length_mm","float","focal",[[3,50],[9,65],[16,50]],{min:12,max:200,unit:"mm"});
+  const c=obj("CineCam C · Crane","camera",HUE.camC);
+  prop(c,"Transform","position","vec3","camPos",[[8,[5,1,5]],[14,[3,7.5,6]],[20,[-2,9,7]]]);
+  prop(c,"CineCamera","look_at","vec3","camAim",[[8,[0,1,-1]],[20,[1,0,-2]]]);
+  prop(c,"CameraLensComponent","focal_length_mm","float","focal",[[8,28]],{min:12,max:200,unit:"mm"});
+
+  const hero=obj("Hero","actor","#4cc38a");
+  prop(hero,"Transform","position","vec3","actor",[[0,[-4,0,1]],[5,[-1.6,0,.4]],[10,[.4,0,-.2]],[15,[1.8,0,-2]],[20,[2,0,-4.2]]]);
+  track(hero,"SkeletalMeshComponent","animation","clips",{clips:clips([["Walk_Fwd",0,9.5,0,.8,1.2],["Idle_LookAround",8.7,13.4,.8,.5,4],["Walk_Fwd",12.9,20,.5,0,1.2]])});
+  track(hero,"Events","triggers","events",{events:[[5,"Footstep_Gravel"],[10.2,'Say "It\'s open."'],[13,"Spawn_Dust"]].map(([t,name])=>({id:nid(),t,name}))});
+  const door=obj("Gate Door","prop","#d0a13c");
+  prop(door,"Transform","rotation_y","float","door",[[10,0],[13,105]],{min:0,max:120,unit:"°"});
+  prop(door,"StaticMeshComponent","collision","bool",null,[[0,1],[11,0]]);
+  const sun=obj("Key Light","light","#e8c84f");
+  prop(sun,"LightComponent","color","color","lightColor",[[0,[1,.62,.36]],[10,[1,.93,.82]],[20,[.45,.6,1]]]);
+  prop(sun,"LightComponent","intensity","float","lightI",[[0,.8],[10,1.5],[12,2.2],[20,.7]],{min:0,max:4,unit:""});
+  const fog=obj("Height Fog","environment","#58c4d0");
+  prop(fog,"FogComponent","density","float","fog",[[0,.055],[8,.012],[20,.035]],{min:0,max:.2,unit:""});
+  prop(fog,"FogComponent","mode","enum",null,[[0,1],[12,2]],{options:["Linear","Exponential","Volumetric"]});
+  const aud=obj("Audio","audio","#5fbf6a");
+  track(aud,"AudioComponent","music","audio",{clips:clips([["MX_Arrival_Theme",0,20,1.5,3,20]])});
+  track(aud,"AudioComponent","sfx","audio",{clips:clips([["SFX_Gate_Creak",10,13.4,.1,.6,3.4],["SFX_Wind_Gust",15,19,1,1,4]])});
+
+  const shots=[[0,5,a,0],[5,9,b,0],[9,13,a,0],[13,16.5,c,1.2],[16.5,20,b,0]].map(([s,e,cam,blend])=>({id:nid(),s,e,cam,blend}));
+  const markers=[[5,"Hero enters"],[10,"Gate opens"],[15,"Crane reveal"]].map(([t,name])=>({id:nid(),t,name}));
+  return {name:"SQ_Courtyard_Arrival",fps:24,dur:20,objects,tracks,shots,markers,range:[0,20]};
+}
+let seq = makeSequence();
+
+const ADDABLE = {
+  camera:[["CameraComponent","far","float",{min:1,max:10000,unit:"m"},2000],["CameraComponent","enabled","bool",{},1],["CameraLensComponent","f_number","float",{min:.7,max:22,unit:""},2.8],["CameraPostProcessComponent","exposure_ev","float",{min:-5,max:5,unit:"EV"},0]],
+  light:[["LightComponent","range","float",{min:0,max:100,unit:"m"},20],["LightComponent","cast_shadows","bool",{},1]],
+  environment:[["FogComponent","color","color",{},[.6,.65,.75]],["FogComponent","height_falloff","float",{min:0,max:4,unit:""},1]],
+  actor:[["Transform","scale","vec3",{},[1,1,1]],["SkeletalMeshComponent","visible","bool",{},1],["MaterialComponent","tint","color",{},[1,1,1]]],
+  prop:[["Transform","scale","vec3",{},[1,1,1]],["StaticMeshComponent","visible","bool",{},1],["MaterialComponent","tint","color",{},[1,1,1]]],
+  audio:[["AudioComponent","volume","float",{min:0,max:2,unit:""},1]]
+};
+
+/* ───────────────────────── Evaluation and edits ───────────────────────── */
+const width = tr => (tr.kind==="vec3"||tr.kind==="color") ? 3 : 1;
+const continuous = tr => tr.kind==="float"||tr.kind==="vec3"||tr.kind==="color";
+function evaluate(tr,t){
+  const k=tr.keys; if(!k.length) return null;
+  if(t<=k[0].t) return k[0].v;
+  let i=0; while(i+1<k.length && k[i+1].t<=t) i++;
+  const a=k[i], b=k[i+1];
+  if(!b || !continuous(tr) || a.i==="step") return a.v;
+  const span=Math.max(b.t-a.t,1e-4), x=(t-a.t)/span;
+  return a.v.map((av,c)=>{
+    const bv=b.v[c];
+    if(a.i==="linear") return lerp(av,bv,x);
+    if(a.i==="ease") return lerp(av,bv,smooth(x));
+    const slope=j=>{if(j===0||j===k.length-1) return 0; return (k[j+1].v[c]-k[j-1].v[c])/Math.max(k[j+1].t-k[j-1].t,1e-4)};
+    const x2=x*x,x3=x2*x;
+    return av*(2*x3-3*x2+1)+slope(i)*span*(x3-2*x2+x)+bv*(-2*x3+3*x2)+slope(i+1)*span*(x3-x2);
+  });
+}
+const audible = tr => !tr.muted && (tr.solo || !seq.tracks.some(t=>t.solo));
+function roleValue(obj,role,t,fallback){
+  const tr=seq.tracks.find(tr=>tr.role===role && (obj===null||tr.obj===obj) && audible(tr));
+  return (tr && evaluate(tr,t)) || fallback;
+}
+function viewAt(cam,t){
+  return {pos:roleValue(cam,"camPos",t,[0,1.6,6]),aim:roleValue(cam,"camAim",t,[0,1,0]),focal:roleValue(cam,"focal",t,[35])[0],
+    actor:roleValue(null,"actor",t,[0,0,0]),door:roleValue(null,"door",t,[0])[0],light:roleValue(null,"lightColor",t,[1,.95,.85]),
+    li:roleValue(null,"lightI",t,[1])[0],fog:roleValue(null,"fog",t,[.02])[0]};
+}
+const shotIndexAt = t => { const i=seq.shots.findIndex(s=>t<s.e-1e-4); return i<0?seq.shots.length-1:i; };
+function programAt(t){
+  for(let i=1;i<seq.shots.length;i++){
+    const a=seq.shots[i-1],b=seq.shots[i],h=b.blend/2;
+    if(b.blend>0 && t>=b.s-h && t<b.s+h) return [a.cam,b.cam,smooth((t-(b.s-h))/b.blend)];
+  }
+  const cam=seq.shots[shotIndexAt(t)].cam; return [cam,cam,0];
+}
+const cameras = () => seq.objects.map((o,i)=>i).filter(i=>seq.objects[i].kind==="camera");
+const MINSHOT=.2;
+const clampBlends=()=>{const s=seq.shots;for(let i=1;i<s.length;i++)s[i].blend=Math.min(s[i].blend,s[i-1].e-s[i-1].s,s[i].e-s[i].s);s[0].blend=0;};
+function splitShot(t){
+  const i=shotIndexAt(t), s=seq.shots[i];
+  if(t-s.s<MINSHOT||s.e-t<MINSHOT) return -1;
+  seq.shots.splice(i+1,0,{id:nid(),s:t,e:s.e,cam:s.cam,blend:0}); s.e=t; return i+1;
+}
+function punch(cam){
+  const t=snapFrame(S.time), i=shotIndexAt(t);
+  if(seq.shots[i].cam===cam) return;
+  pushUndo(); const n=splitShot(t); seq.shots[n<0?i:n].cam=cam; S.sel={type:"shot",id:seq.shots[n<0?i:n].id};
+  flash(`Cut to ${seq.objects[cam].name} at ${timecode(t)}`); changed();
+}
+function rollCut(i,t){
+  const a=seq.shots[i-1],b=seq.shots[i]; const lo=a.s+MINSHOT, hi=b.e-MINSHOT;
+  if(lo>hi) return; a.e=b.s=clamp(t,lo,hi); clampBlends();
+}
+function deleteShot(i){
+  if(seq.shots.length<2) return;
+  const [r]=seq.shots.splice(i,1);
+  if(i>0) seq.shots[i-1].e=r.e; else seq.shots[0].s=r.s;
+  clampBlends();
+}
+
+/* ───────────────────────── State ───────────────────────── */
+const S={time:7.25,pps:60,scrollT:-.3,scrollY:0,playing:false,dir:1,speed:1,loop:true,tool:"select",snap:true,autokey:false,monitor:true,
+  keys:new Set(),sel:null,selTrack:null,hover:null,mouse:null,drag:null,snapLine:null,marquee:null,filter:"",userView:false,msg:""};
+const RULER=30,STRIP=76,CUTS=30,HEAD=RULER+STRIP+CUTS,NAV=22;
+let W=800,H=500;
+const fps=()=>seq.fps;
+const snapFrame=t=>Math.round(t*seq.fps)/seq.fps;
+const x=t=>(t-S.scrollT)*S.pps;
+const tAt=px=>px/S.pps+S.scrollT;
+function timecode(t){
+  const f=Math.round(Math.abs(t)*seq.fps), r=Math.round(seq.fps), s=Math.floor(f/r), p=n=>String(n).padStart(2,"0");
+  return (t<0?"-":"")+`${p(Math.floor(s/3600))}:${p(Math.floor(s/60)%60)}:${p(s%60)}:${p(f%r)}`;
+}
+
+const undoStack=[], redoStack=[];
+const snapshot=()=>JSON.stringify(seq);
+function pushUndo(){undoStack.push(snapshot()); if(undoStack.length>100) undoStack.shift(); redoStack.length=0;}
+function undo(){if(!undoStack.length)return; redoStack.push(snapshot()); seq=JSON.parse(undoStack.pop()); S.keys.clear(); S.sel=null; changed();}
+function redo(){if(!redoStack.length)return; undoStack.push(snapshot()); seq=JSON.parse(redoStack.pop()); S.keys.clear(); S.sel=null; changed();}
+
+const trackById=id=>seq.tracks.find(t=>t.id===id);
+function selectedKeys(){const out=[];for(const tr of seq.tracks){if(tr.type==="prop")for(const k of tr.keys)if(S.keys.has(k.id))out.push({tr,k});if(tr.type==="events")for(const k of tr.events)if(S.keys.has(k.id))out.push({tr,k});}return out;}
+const sortAll=()=>{for(const tr of seq.tracks){if(tr.keys)tr.keys.sort((a,b)=>a.t-b.t);if(tr.events)tr.events.sort((a,b)=>a.t-b.t);}};
+
+function addKey(trId,t,value){
+  const tr=trackById(trId); if(!tr||tr.type!=="prop"||tr.locked) return null;
+  const v=(value||evaluate(tr,t)||[0,0,0]).slice();
+  let k=tr.keys.find(k=>Math.abs(k.t-t)<1e-3);
+  if(k){k.v=v;return k;}
+  k={id:nid(),t,v,i:continuous(tr)?"auto":"step"}; tr.keys.push(k); tr.keys.sort((a,b)=>a.t-b.t); return k;
+}
+
+function snapTime(t,exclude=new Set()){
+  S.snapLine=null;
+  const f=snapFrame(t);
+  if(!S.snap) return t;
+  const targets=[S.time,0,seq.dur,...seq.shots.map(s=>s.s),...seq.markers.map(m=>m.t)];
+  for(const tr of seq.tracks){
+    if(tr.keys) for(const k of tr.keys) if(!exclude.has(k.id)) targets.push(k.t);
+    if(tr.clips) for(const c of tr.clips) if(!exclude.has(c.id)) targets.push(c.s,c.e);
+  }
+  let best=null,d=7/S.pps;
+  for(const v of targets){const e=Math.abs(v-t); if(e<d){d=e;best=v;}}
+  if(best!==null){S.snapLine=best;return best;}
+  return f;
+}
+
+/* ───────────────────────── Camera preview (WebGL) ───────────────────────── */
+const gc=document.createElement("canvas"); gc.width=1024; gc.height=576;
+const gl=gc.getContext("webgl",{preserveDrawingBuffer:true,antialias:false});
+const FRAG=`precision mediump float;
+uniform vec2 res; uniform vec3 pos,aim,actor,light; uniform float tanh_,door,li,fog;
+struct H{float t;vec3 n;vec3 a;};
+H box(vec3 ro,vec3 rd,vec3 c,vec3 h,vec3 a,H best){
+  vec3 inv=1.0/rd,o=ro-c,t0=(-h-o)*inv,t1=(h-o)*inv,lo=min(t0,t1),hi=max(t0,t1);
+  float n=max(max(lo.x,lo.y),lo.z),f=min(min(hi.x,hi.y),hi.z);
+  if(n>f||n<0.001||n>=best.t) return best;
+  vec3 nn=vec3(0.0); if(n==lo.x) nn.x=-sign(rd.x); else if(n==lo.y) nn.y=-sign(rd.y); else nn.z=-sign(rd.z);
+  return H(n,nn,a);
+}
+H ball(vec3 ro,vec3 rd,vec3 c,float r,vec3 a,H best){
+  vec3 o=ro-c; float b=dot(o,rd),h=b*b-dot(o,o)+r*r; if(h<0.0) return best;
+  float t=-b-sqrt(h); if(t<0.001||t>=best.t) return best; return H(t,normalize(o+rd*t),a);
+}
+H trace(vec3 ro,vec3 rd){
+  H h=H(1000.0,vec3(0,1,0),vec3(0));
+  if(rd.y<-0.0001){float t=-ro.y/rd.y; if(t<h.t){vec3 p=ro+rd*t;
+    float ch=mod(floor(p.x)+floor(p.z),2.0), path=1.0-smoothstep(1.1,1.3,abs(p.x-1.0+p.z*0.35));
+    h=H(t,vec3(0,1,0),mix(mix(vec3(.11,.13,.10),vec3(.15,.17,.13),ch),vec3(.30,.25,.19),path));}}
+  vec3 st=vec3(.36,.33,.29);
+  h=box(ro,rd,vec3(-3.4,1.6,-3.0),vec3(4.0,1.6,.3),st,h);
+  h=box(ro,rd,vec3(6.0,1.6,-3.0),vec3(2.6,1.6,.3),st,h);
+  h=box(ro,rd,vec3(2.0,3.5,-3.0),vec3(9.4,.3,.4),st*.85,h);
+  vec3 hinge=vec3(.6,0,-3.0); float ca=cos(door),sa=sin(door); vec3 o=ro-hinge;
+  vec3 lo=vec3(ca*o.x-sa*o.z,o.y,sa*o.x+ca*o.z), ld=vec3(ca*rd.x-sa*rd.z,rd.y,sa*rd.x+ca*rd.z);
+  float before=h.t; h=box(lo,ld,vec3(1.4,1.55,0),vec3(1.4,1.55,.08),vec3(.33,.17,.08),h);
+  if(h.t<before) h.n=vec3(ca*h.n.x+sa*h.n.z,h.n.y,-sa*h.n.x+ca*h.n.z);
+  for(int i=0;i<4;i++) h=box(ro,rd,vec3(-5.0,1.3,2.0-float(i)*2.0),vec3(.25,1.3,.25),st*1.15,h);
+  h=box(ro,rd,vec3(3.8,.4,.6),vec3(.4),vec3(.45,.20,.10),h);
+  h=box(ro,rd,vec3(4.5,.3,-.2),vec3(.3),vec3(.12,.28,.45),h);
+  h=box(ro,rd,actor+vec3(-.14,.35,0),vec3(.09,.35,.10),vec3(.04,.04,.06),h);
+  h=box(ro,rd,actor+vec3(.14,.35,0),vec3(.09,.35,.10),vec3(.04,.04,.06),h);
+  h=box(ro,rd,actor+vec3(0,1.05,0),vec3(.28,.36,.17),vec3(.55,.07,.09),h);
+  h=ball(ro,rd,actor+vec3(0,1.64,0),.21,vec3(.62,.42,.30),h);
+  return h;
+}
+void main(){
+  vec2 uv=gl_FragCoord.xy/res; vec2 ndc=uv*2.0-1.0;
+  vec3 fw=normalize(aim-pos+vec3(.00001,0,-.00001)),rt=normalize(cross(fw,vec3(0,1,0))),up=cross(rt,fw);
+  vec3 rd=normalize(fw+rt*ndc.x*tanh_*res.x/res.y+up*ndc.y*tanh_);
+  vec3 L=light*li, sky=mix(vec3(.55,.55,.60),vec3(.10,.18,.36),clamp(rd.y*2.2,0.0,1.0))*(.35+L*.55);
+  vec3 sd=normalize(vec3(-.45,.72,.52)); H h=trace(pos,rd); vec3 col=sky;
+  if(h.t<999.0){vec3 p=pos+rd*h.t+h.n*.002; float d=max(dot(h.n,sd),0.0); if(d>0.0&&trace(p,sd).t<999.0) d=0.0;
+    col=h.a*(vec3(.20,.24,.32)*(.6+.4*h.n.y)+L*d*1.35); col=mix(col,sky,clamp(1.0-exp(-h.t*fog),0.0,1.0));}
+  vec2 q=uv-.5; col*=1.0-dot(q,q)*.5;
+  gl_FragColor=vec4(pow(col,vec3(1.0/2.0)),1.0);
+}`;
+let U=null;
+if(gl){
+  const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(s));return s;};
+  const p=gl.createProgram();
+  gl.attachShader(p,sh(gl.VERTEX_SHADER,"attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}"));
+  gl.attachShader(p,sh(gl.FRAGMENT_SHADER,FRAG)); gl.linkProgram(p); gl.useProgram(p);
+  const b=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,b); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  U={}; for(const n of ["res","pos","aim","actor","light","tanh_","door","li","fog"]) U[n]=gl.getUniformLocation(p,n);
+}
+/* Draw what camera `cam` sees at `t` into ctx; the image is cached per state. */
+const cache=new Map();
+function drawView(ctx,cam,t,dx,dy,dw,dh,alpha=1){
+  if(!gl){ctx.fillStyle=seq.objects[cam].color+"55";ctx.fillRect(dx,dy,dw,dh);return;}
+  const d=Math.min(devicePixelRatio||1,2), w=clamp(Math.round(dw*d),8,1024), h=clamp(Math.round(dh*d),8,576);
+  const v=viewAt(cam,t);
+  const key=w+"x"+h+"|"+[v.pos,v.aim,v.focal,v.actor,v.door,v.light,v.li,v.fog].flat().map(n=>n.toFixed(3)).join(",");
+  let img=cache.get(key);
+  if(!img){
+    gl.viewport(0,0,w,h);
+    gl.uniform2f(U.res,w,h); gl.uniform3fv(U.pos,v.pos); gl.uniform3fv(U.aim,v.aim); gl.uniform3fv(U.actor,v.actor); gl.uniform3fv(U.light,v.light);
+    gl.uniform1f(U.tanh_,20.25*.5/Math.max(v.focal,4)); gl.uniform1f(U.door,v.door*Math.PI/180); gl.uniform1f(U.li,v.li); gl.uniform1f(U.fog,v.fog);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    img=document.createElement("canvas"); img.width=w; img.height=h;
+    img.getContext("2d").drawImage(gc,0,gc.height-h,w,h,0,0,w,h);
+    cache.set(key,img); if(cache.size>600) cache.delete(cache.keys().next().value);
+  }
+  ctx.globalAlpha=alpha; ctx.drawImage(img,dx,dy,dw,dh); ctx.globalAlpha=1;
+}
+
+/* ───────────────────────── Timeline drawing ───────────────────────── */
+const cv=$("#cv"), g=cv.getContext("2d");
+let hits=[];
+const hit=(x0,y0,w,h,o)=>hits.push({x:x0,y:y0,w,h,...o});
+function findHit(px,py){for(let i=hits.length-1;i>=0;i--){const h=hits[i];if(px>=h.x&&px<=h.x+h.w&&py>=h.y&&py<=h.y+h.h)return h;}return null;}
+function rows(){
+  const out=[]; let y=0; const f=S.filter.toLowerCase();
+  seq.objects.forEach((o,i)=>{
+    let trs=seq.tracks.filter(t=>t.obj===i);
+    if(f && !o.name.toLowerCase().includes(f)) trs=trs.filter(t=>(t.name+" "+t.comp).toLowerCase().includes(f));
+    if(f && !trs.length) return;
+    out.push({obj:i,y,h:26,tracks:trs}); y+=26;
+    if(!o.collapsed||f) for(const tr of trs){
+      const h=tr.type==="prop"?(tr.curves?128:26):tr.type==="audio"?38:30;
+      out.push({obj:i,tr,y,h}); y+=h;
+    }
+  });
+  return out;
+}
+const R=(x0,y0,w,h,fill,r=0)=>{g.fillStyle=fill;if(r){g.beginPath();g.roundRect(x0,y0,Math.max(0,w),h,Math.min(r,Math.abs(w)/2));g.fill();}else g.fillRect(x0,y0,w,h);};
+const L=(x0,y0,x1,y1,c,w=1)=>{g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(x0,y0);g.lineTo(x1,y1);g.stroke();};
+const T=(s,x0,y0,c="#fafafa",font="11px 'Segoe UI',system-ui",align="left")=>{g.fillStyle=c;g.font=font;g.textAlign=align;g.textBaseline="middle";g.fillText(s,x0,y0);};
+const clipText=(s,x0,y0,w,c,font)=>{if(w<14)return;g.save();g.beginPath();g.rect(x0,y0-9,w,18);g.clip();T(s,x0,y0,c,font);g.restore();};
+function keyShape(px,py,interp,fill,selected,hovered,r=5){
+  g.beginPath();
+  if(interp==="step") g.rect(px-r+1,py-r+1,2*r-2,2*r-2);
+  else if(interp==="auto") g.arc(px,py,r-.5,0,7);
+  else if(interp==="linear"){g.moveTo(px,py-r+1);g.lineTo(px+r-1,py);g.lineTo(px,py+r-1);g.lineTo(px-r+1,py);g.closePath();}
+  else {g.moveTo(px,py-r-1);g.lineTo(px+r+1,py);g.lineTo(px,py+r+1);g.lineTo(px-r-1,py);g.closePath();}
+  g.fillStyle=selected?"#eab308":hovered?"#ffffff":fill; g.fill();
+  g.lineWidth=selected||hovered?2:1; g.strokeStyle=selected?"#fef08a":"#0a0a0a"; g.stroke();
+}
+const rgb=v=>`rgb(${v.slice(0,3).map(c=>Math.round(clamp(c,0,1)*255)).join(",")})`;
+const AXIS=["#e4574f","#57c267","#5b8cf0"];
+
+function ticks(){
+  const steps=[1/seq.fps,2/seq.fps,6/seq.fps,.5,1,2,5,10,30,60,120];
+  const major=steps.find(s=>s*S.pps>=90)||120;
+  const minor=major<=6/seq.fps?1/seq.fps:major/(major===.5?3:major===1?4:major===2?4:5);
+  const out=[];
+  for(let i=Math.floor(S.scrollT/minor);i*minor<=tAt(W);i++){const t=i*minor;out.push({t,major:Math.abs(t/major-Math.round(t/major))<1e-3});}
+  return out;
+}
+
+function drawTimeline(){
+  hits=[];
+  g.setTransform(cv.width/W,0,0,cv.height/H,0,0);
+  R(0,0,W,H,"#0a0a0a");
+  const list=rows(), tk=ticks(), bottom=H-NAV;
+  const maxY=Math.max(0,(list.length?list.at(-1).y+list.at(-1).h:0)-(bottom-HEAD)+20);
+  S.scrollY=clamp(S.scrollY,0,maxY);
+
+  /* rows */
+  g.save(); g.beginPath(); g.rect(0,HEAD,W,bottom-HEAD); g.clip();
+  hit(0,HEAD,W,bottom-HEAD,{type:"empty"});
+  for(const row of list){
+    const y=HEAD+row.y-S.scrollY; if(y>bottom||y+row.h<HEAD) continue;
+    const tr=row.tr, o=seq.objects[row.obj];
+    if(!tr) R(0,y,W,row.h,"#141414");
+    if(tr && S.selTrack===tr.id) R(0,y,W,row.h,"#1e40af22");
+    L(0,y+row.h-.5,W,y+row.h-.5,"#1a1a1a");
+    hit(0,y,W,row.h,{type:"row",tr:tr&&tr.id,obj:row.obj});
+  }
+  for(const k of tk) L(Math.round(x(k.t))+.5,HEAD,Math.round(x(k.t))+.5,bottom,k.major?"#202020":"#141414");
+  for(const row of list){
+    const y=HEAD+row.y-S.scrollY; if(y>bottom||y+row.h<HEAD) continue;
+    const tr=row.tr, o=seq.objects[row.obj], cy=y+row.h/2;
+    if(!tr){
+      const times=[...new Set(row.tracks.flatMap(t=>t.keys?t.keys.map(k=>k.t):t.events?t.events.map(k=>k.t):[]).map(t=>Math.round(t*1000)/1000))];
+      if(times.length){const a=Math.min(...times),b=Math.max(...times);R(x(a),cy-2,x(b)-x(a),4,o.color+"55",2);}
+      for(const t of times){
+        const sel=row.tracks.some(tr=>(tr.keys||tr.events||[]).some(k=>Math.abs(k.t-t)<1e-3&&S.keys.has(k.id)));
+        keyShape(x(t),cy,"linear",o.color,sel,false,5);
+        hit(x(t)-6,y,12,row.h,{type:"summary",obj:row.obj,t});
+      }
+      continue;
+    }
+    g.globalAlpha=audible(tr)?1:.3;
+    if(tr.type==="prop") tr.curves?drawCurves(tr,y,row.h,o):drawDope(tr,y,row.h,o);
+    else if(tr.type==="events"){
+      for(const e of tr.events){
+        const px=x(e.t), sel=S.keys.has(e.id);
+        L(px,y+4,px,y+row.h-4,sel?"#eab308":o.color,1.5);
+        g.font="11px 'Segoe UI'"; const w=g.measureText(e.name).width+12;
+        R(px,y+6,w,row.h-13,sel?"#713f12":"#1c1c1c",3); T(e.name,px+6,y+row.h/2,"#d4d4d4");
+        hit(px-4,y,w+4,row.h,{type:"event",tr:tr.id,id:e.id});
+      }
+    } else for(const c of tr.clips) drawClip(tr,c,y,row.h,o);
+    g.globalAlpha=1;
+    if(tr.locked){g.save();g.beginPath();g.rect(0,y,W,row.h);g.clip();for(let px=-row.h;px<W;px+=10)L(px,y+row.h,px+row.h,y,"#ffffff10");g.restore();}
+  }
+  drawRetime(list);
+  g.restore();
+
+  /* outside the playback range */
+  const [ra,rb]=seq.range;
+  R(0,HEAD,Math.max(0,x(ra)),bottom-HEAD,"#000a"); R(x(rb),HEAD,Math.max(0,W-x(rb)),bottom-HEAD,"#000a");
+
+  drawRuler(tk); drawStrip(); drawCuts(); drawNav();
+
+  /* markers, snap guide, hover line, playhead */
+  for(const m of seq.markers){const px=x(m.t);g.setLineDash([3,4]);L(px,RULER,px,bottom,"#22c55e55");g.setLineDash([]);}
+  if(S.hover&&["ruler","strip"].includes(S.hover.type)&&!S.drag) L(S.mouse.x,0,S.mouse.x,bottom,"#ffffff40");
+  if(S.snapLine!==null&&S.drag){L(x(S.snapLine),0,x(S.snapLine),bottom,"#eab308",1);}
+  const px=x(S.time);
+  L(px,14,px,bottom,"#ef4444",1.5);
+  g.font="600 10px Consolas,monospace"; const tw=g.measureText(timecode(S.time)).width+12;
+  R(clamp(px-tw/2,0,W-tw),1,tw,15,"#ef4444",4); T(timecode(S.time),clamp(px,tw/2,W-tw/2),9,"#fff","600 10px Consolas,monospace","center");
+  if(S.marquee){const m=S.marquee;R(Math.min(m.x0,m.x1),Math.min(m.y0,m.y1),Math.abs(m.x1-m.x0),Math.abs(m.y1-m.y0),"#3b82f622");g.strokeStyle="#3b82f6";g.lineWidth=1;g.strokeRect(Math.min(m.x0,m.x1),Math.min(m.y0,m.y1),Math.abs(m.x1-m.x0),Math.abs(m.y1-m.y0));}
+  drawTooltip();
+  return list;
+}
+
+function drawDope(tr,y,h,o){
+  const cy=y+h/2, k=tr.keys;
+  if(tr.kind==="color"){
+    for(let i=0;i<k.length;i++){
+      const a=k[i], b=k[i+1], x0=x(a.t), x1=b?x(b.t):x(seq.dur);
+      if(b&&a.i!=="step"){const gr=g.createLinearGradient(x0,0,x1,0);gr.addColorStop(0,rgb(a.v));gr.addColorStop(1,rgb(b.v));R(x0,y+7,x1-x0,h-14,gr);}
+      else R(x0,y+7,x1-x0,h-14,rgb(a.v));
+    }
+  } else if(tr.kind==="bool"){
+    k.forEach((a,i)=>{const x0=x(a.t),x1=x(k[i+1]?k[i+1].t:seq.dur);if(a.v[0]>.5){R(x0,y+7,x1-x0,h-14,o.color+"66",3);clipText("On",x0+9,cy,x1-x0-12,"#fafafa");}else{L(x0,cy,x1,cy,"#404040",2);}});
+  } else if(tr.kind==="enum"){
+    k.forEach((a,i)=>{const x0=x(a.t),x1=x(k[i+1]?k[i+1].t:seq.dur);R(x0+1,y+5,x1-x0-2,h-10,i%2?"#262626":"#1f1f1f",3);clipText(tr.options[a.v[0]],x0+10,cy,x1-x0-14,"#d4d4d4");});
+  } else if(k.length>1){
+    /* sparkline: the shape of the motion without opening the curve lane */
+    let lo=Infinity,hi=-Infinity; for(const key of k) for(let c=0;c<width(tr);c++){lo=Math.min(lo,key.v[c]);hi=Math.max(hi,key.v[c]);}
+    const span=Math.max(hi-lo,1e-4), a=Math.max(k[0].t,S.scrollT), b=Math.min(k.at(-1).t,tAt(W));
+    for(let c=0;c<width(tr);c++){
+      g.beginPath(); g.strokeStyle=(width(tr)===1?o.color:AXIS[c])+"70"; g.lineWidth=1;
+      for(let px=x(a),first=true;px<=x(b);px+=4,first=false){const v=evaluate(tr,tAt(px))[c];const py=y+h-5-(v-lo)/span*(h-10);first?g.moveTo(px,py):g.lineTo(px,py);}
+      g.stroke();
+    }
+  }
+  for(const key of k){
+    const hov=S.hover&&S.hover.type==="key"&&S.hover.id===key.id;
+    keyShape(x(key.t),cy,key.i,tr.kind==="color"?rgb(key.v):"#d4d4d4",S.keys.has(key.id),hov);
+    hit(x(key.t)-6,y+2,12,h-4,{type:"key",tr:tr.id,id:key.id});
+  }
+}
+function curveRange(tr){
+  let lo=Infinity,hi=-Infinity;
+  for(const k of tr.keys) for(let c=0;c<width(tr);c++){lo=Math.min(lo,k.v[c]);hi=Math.max(hi,k.v[c]);}
+  if(tr.kind==="color"){lo=0;hi=1;}
+  if(hi-lo<1e-3){lo-=1;hi+=1;}
+  const pad=(hi-lo)*.12; return [lo-pad,hi+pad];
+}
+function drawCurves(tr,y,h,o){
+  const [lo,hi]=(S.drag&&S.drag.type==="curve"&&S.drag.tr===tr.id)?S.drag.range:curveRange(tr);
+  const py=v=>y+h-6-(v-lo)/(hi-lo)*(h-12);
+  R(0,y,W,h-1,"#0e0e0e");
+  const step=Math.pow(10,Math.floor(Math.log10((hi-lo)/3)));
+  const s=(hi-lo)/step>8?step*4:(hi-lo)/step>4?step*2:step;
+  for(let v=Math.ceil(lo/s)*s;v<=hi;v+=s){L(0,py(v),W,py(v),Math.abs(v)<s/2?"#333":"#1c1c1c");T(+v.toFixed(3),6,py(v)-6,"#737373","10px Consolas,monospace");}
+  if(!tr.keys.length) return;
+  for(let c=0;c<width(tr);c++){
+    g.beginPath(); g.strokeStyle=width(tr)===1?o.color:AXIS[c]; g.lineWidth=1.6;
+    for(let px=0;px<=W;px+=3){const v=evaluate(tr,tAt(px))[c];px?g.lineTo(px,py(v)):g.moveTo(px,py(v));}
+    g.stroke();
+    for(const k of tr.keys){
+      const hov=S.hover&&S.hover.type==="key"&&S.hover.id===k.id&&S.hover.comp===c;
+      keyShape(x(k.t),py(k.v[c]),k.i,width(tr)===1?"#d4d4d4":AXIS[c],S.keys.has(k.id),hov);
+      hit(x(k.t)-6,py(k.v[c])-6,12,12,{type:"key",tr:tr.id,id:k.id,comp:c,range:[lo,hi],h});
+    }
+  }
+}
+function drawClip(tr,c,y,h,o){
+  const x0=x(c.s),x1=x(c.e),w=x1-x0, sel=S.sel&&S.sel.id===c.id, audio=tr.type==="audio";
+  if(x1<0||x0>W) return;
+  R(x0,y+3,w,h-6,o.color+(audio?"22":"38"),5);
+  if(audio){
+    g.fillStyle=o.color+"cc";
+    for(let px=Math.max(x0,0);px<Math.min(x1,W);px+=3){
+      const t=tAt(px)-c.s, n=Math.abs(Math.sin(t*37.1)*.5+Math.sin(t*11.3)*.3+Math.sin(t*97.7)*.2);
+      const env=Math.min(c.fi?t/c.fi:1,c.fo?(c.e-c.s-t)/c.fo:1,1);
+      const a=(.15+n*.85)*(h-14)*.5*clamp(env,0,1); g.fillRect(px,y+h/2-a,2,a*2+1);
+    }
+  } else for(let t=c.s+c.len;t<c.e-.01;t+=c.len){g.setLineDash([2,3]);L(x(t),y+6,x(t),y+h-6,"#ffffff30");g.setLineDash([]);}
+  g.strokeStyle=sel?"#eab308":o.color; g.lineWidth=sel?2:1; g.beginPath(); g.roundRect(x0+.5,y+3.5,Math.max(0,w-1),h-7,5); g.stroke();
+  if(c.fi) L(x0,y+h-3,x(c.s+c.fi),y+3,"#ffffff66");
+  if(c.fo) L(x(c.e-c.fo),y+3,x1,y+h-3,"#ffffff66");
+  clipText(c.name,Math.max(x0,0)+10,y+(audio?11:h/2),Math.min(x1,W)-Math.max(x0,0)-16,"#fafafa","600 11px 'Segoe UI'");
+  hit(x0,y+3,w,h-6,{type:"clip",tr:tr.id,id:c.id});
+  hit(x0-4,y+3,9,h-6,{type:"trim",tr:tr.id,id:c.id,edge:"s"});
+  hit(x1-5,y+3,9,h-6,{type:"trim",tr:tr.id,id:c.id,edge:"e"});
+  const hov=S.hover&&S.hover.id===c.id;
+  for(const [edge,t] of [["fi",c.s+c.fi],["fo",c.e-c.fo]]){
+    if(hov||sel){g.beginPath();g.arc(x(t),y+5,3.5,0,7);g.fillStyle="#fafafa";g.fill();}
+    hit(x(t)-5,y,10,10,{type:"fade",tr:tr.id,id:c.id,edge});
+  }
+}
+function retimeBounds(){
+  const ks=selectedKeys(); if(ks.length<2) return null;
+  const ts=ks.map(k=>k.k.t), a=Math.min(...ts), b=Math.max(...ts);
+  return b-a<1e-3?null:{a,b,ks};
+}
+function drawRetime(list){
+  const r=retimeBounds(); if(!r) return;
+  const ids=new Set(r.ks.map(k=>k.tr.id)); const rs=list.filter(l=>l.tr&&ids.has(l.tr.id)); if(!rs.length) return;
+  const y0=HEAD+rs[0].y-S.scrollY, y1=HEAD+rs.at(-1).y+rs.at(-1).h-S.scrollY;
+  R(x(r.a),y0,x(r.b)-x(r.a),y1-y0,"#eab30810");
+  for(const [edge,t] of [["a",r.a],["b",r.b]]){
+    const px=x(t)+(edge==="a"?-12:8);
+    R(px,y0+2,4,y1-y0-4,"#eab308",2); hit(px-3,y0,10,y1-y0,{type:"retime",edge});
+  }
+}
+function drawRuler(tk){
+  R(0,0,W,RULER,"#171717"); hit(0,0,W,RULER,{type:"ruler"});
+  const [ra,rb]=seq.range;
+  R(x(ra),RULER-5,x(rb)-x(ra),4,"#3b82f6");
+  for(const [edge,t] of [[0,ra],[1,rb]]){R(x(t)-(edge?5:0),RULER-12,5,11,"#3b82f6",1);hit(x(t)-6,RULER-13,12,13,{type:"range",edge});}
+  for(const k of tk){
+    const px=Math.round(x(k.t))+.5; L(px,k.major?16:23,px,RULER-5,k.major?"#525252":"#333");
+    if(k.major&&k.t>=-1e-3) T(timecode(k.t).slice(3),px+4,20,"#737373","10px Consolas,monospace");
+  }
+  for(const m of seq.markers){
+    const px=x(m.t); g.fillStyle=S.sel&&S.sel.id===m.id?"#eab308":"#22c55e";
+    g.beginPath();g.moveTo(px,3);g.lineTo(px+9,7);g.lineTo(px,11);g.closePath();g.fill();L(px,3,px,RULER-6,g.fillStyle,1.5);
+    g.font="10px 'Segoe UI'"; const w=g.measureText(m.name).width;
+    T(m.name,px+12,8,"#a3a3a3","10px 'Segoe UI'"); hit(px-4,0,w+18,14,{type:"marker",id:m.id});
+  }
+  L(0,RULER-.5,W,RULER-.5,"#262626");
+}
+function drawStrip(){
+  const top=RULER+3, h=STRIP-6, tw=Math.round(h*16/9);
+  R(0,RULER,W,STRIP,"#000"); hit(0,RULER,W,STRIP,{type:"strip"});
+  seq.shots.forEach((s,i)=>{
+    const x0=x(s.s), x1=x(s.e); if(x1<0||x0>W) return;
+    const dt=tw/S.pps, from=Math.max(s.s,S.scrollT);
+    g.save(); g.beginPath(); g.rect(x0,top,x1-x0,h); g.clip();
+    for(let k=Math.floor((from-s.s)/dt);s.s+k*dt<Math.min(s.e,tAt(W));k++){
+      const a=s.s+k*dt, t=Math.min(a+dt/2,s.e-.001);
+      drawView(g,s.cam,t,x(a),top,tw,h);
+      L(x(a)+.5,top,x(a)+.5,top+h,"#000a");
+    }
+    g.restore();
+  });
+  /* dissolves: the incoming camera fades in across the cut */
+  seq.shots.forEach((s,i)=>{
+    if(!s.blend) return; const prev=seq.shots[i-1], a=x(s.s-s.blend/2), b=x(s.s+s.blend/2);
+    const n=Math.max(2,Math.min(24,Math.round((b-a)/7)));
+    for(let j=0;j<n;j++){
+      const px=a+(b-a)*j/n, sw=(b-a)/n+.6, t=tAt(px+sw/2), mix=smooth((j+.5)/n);
+      const shot=t<s.s?prev:s, dt=tw/S.pps, k=Math.floor((t-shot.s)/dt), tx=x(shot.s+k*dt);
+      g.save(); g.beginPath(); g.rect(px,top,sw,h); g.clip();
+      drawView(g,prev.cam,t,tx,top,tw,h); drawView(g,s.cam,t,tx,top,tw,h,mix);
+      g.restore();
+    }
+  });
+  seq.shots.forEach((s,i)=>{
+    const x0=x(s.s), x1=x(s.e); if(x1<0||x0>W) return;
+    const o=seq.objects[s.cam];
+    R(x0,top+h-3,x1-x0,3,o.color);
+    if(i) R(x0-1,RULER+1,2,STRIP-2,"#fafafa");
+    const lx=Math.max(x0,0)+5, avail=x1-lx-4;
+    if(avail>44){
+      const label=`SH${String((i+1)*10).padStart(3,"0")}  ${Math.round(viewAt(s.cam,clamp(S.time,s.s,s.e)).focal)}mm`;
+      g.font="600 10px 'Segoe UI'"; const w=Math.min(avail,g.measureText(label).width+10);
+      R(lx,top+3,w,15,"#000b",4); clipText(label,lx+5,top+11,w-6,"#fafafa","600 10px 'Segoe UI'");
+    }
+    if(avail>120) { g.font="10px Consolas"; const d=((s.e-s.s)*seq.fps).toFixed(0)+"f"; const w=g.measureText(d).width+8; if(x1<W+w){R(x1-w-4,top+h-20,w,14,"#000b",4);T(d,x1-w,top+h-13,"#d4d4d4","10px Consolas,monospace");} }
+  });
+  const i=shotIndexAt(S.time);
+  if(S.time<=seq.dur){const s=seq.shots[i];g.strokeStyle="#ef4444";g.lineWidth=1.5;g.strokeRect(x(s.s)+1.5,top+.5,x(s.e)-x(s.s)-3,h-1);}
+}
+function drawCuts(){
+  const y=RULER+STRIP, h=CUTS;
+  R(0,y,W,h,"#0a0a0a"); hit(0,y,W,h,{type:"cutsBg"});
+  seq.shots.forEach((s,i)=>{
+    const x0=x(s.s),x1=x(s.e); if(x1<0||x0>W) return;
+    const o=seq.objects[s.cam], sel=S.sel&&S.sel.id===s.id, hov=S.hover&&S.hover.id===s.id;
+    R(x0+1,y+4,x1-x0-2,h-8,o.color+(sel?"":hov?"cc":"99"),4);
+    if(sel){g.strokeStyle="#fafafa";g.lineWidth=2;g.beginPath();g.roundRect(x0+2,y+5,Math.max(0,x1-x0-4),h-10,3);g.stroke();}
+    clipText(o.name,Math.max(x0,0)+9,y+h/2,Math.min(x1,W)-Math.max(x0,0)-14,"#0a0a0a","600 11px 'Segoe UI'");
+    hit(x0,y+4,x1-x0,h-8,{type:"shot",id:s.id});
+  });
+  seq.shots.forEach((s,i)=>{
+    if(!i) return; const px=x(s.s), half=s.blend/2*S.pps;
+    if(s.blend){
+      R(px-half,y+4,half*2,h-8,"#0007",2);
+      L(px-half,y+5,px+half,y+h-5,"#fafafa",1); L(px-half,y+h-5,px+half,y+5,"#fafafa",1);
+    }
+    hit(px-5,y,10,h,{type:"roll",id:s.id});
+    const active=S.hover&&(S.hover.type==="roll"||S.hover.type==="blend")&&S.hover.id===s.id;
+    if(active||s.blend){const bx=px+Math.max(half,9);g.beginPath();g.arc(bx,y+5,4,0,7);g.fillStyle="#fafafa";g.fill();g.strokeStyle="#0a0a0a";g.lineWidth=1;g.stroke();hit(bx-6,y,12,12,{type:"blend",id:s.id});}
+    else hit(px+5,y,9,11,{type:"blend",id:s.id});
+  });
+  L(0,y+h-.5,W,y+h-.5,"#404040");
+}
+function navMap(){const lo=Math.min(0,S.scrollT), hi=Math.max(seq.dur,tAt(W)); return {lo,hi,px:t=>8+(t-lo)/(hi-lo)*(W-16),t:px=>lo+(px-8)/(W-16)*(hi-lo)};}
+function drawNav(){
+  const y=H-NAV, m=(S.drag&&S.drag.map)||navMap();
+  R(0,y,W,NAV,"#111"); L(0,y+.5,W,y+.5,"#262626"); hit(0,y,W,NAV,{type:"nav"});
+  for(const s of seq.shots) R(m.px(s.s),y+7,m.px(s.e)-m.px(s.s)-1,8,seq.objects[s.cam].color+"88",2);
+  const a=m.px(S.scrollT), b=m.px(tAt(W));
+  R(a,y+3,b-a,NAV-6,"#ffffff14",4); g.strokeStyle="#737373"; g.lineWidth=1; g.beginPath(); g.roundRect(a,y+3.5,b-a,NAV-7,4); g.stroke();
+  R(a-2,y+5,5,NAV-10,"#d4d4d4",2); R(b-3,y+5,5,NAV-10,"#d4d4d4",2);
+  R(m.px(S.time),y+2,1.5,NAV-4,"#ef4444");
+  hit(a,y,b-a,NAV,{type:"navThumb"}); hit(a-6,y,12,NAV,{type:"navEdge",edge:"a"}); hit(b-6,y,12,NAV,{type:"navEdge",edge:"b"});
+}
+/* Hover scrub: see any time's program output without moving the playhead. */
+function drawTooltip(){
+  const h=S.hover; if(!S.mouse) return;
+  if(!S.drag&&h&&(h.type==="ruler"||h.type==="strip")){
+    const t=clamp(tAt(S.mouse.x),0,seq.dur), w=256, ph=144, px=clamp(S.mouse.x-w/2,4,W-w-4), py=RULER+STRIP+6;
+    const [a,b,m]=programAt(t);
+    g.shadowColor="#000"; g.shadowBlur=18; R(px-3,py-3,w+6,ph+24,"#171717",6); g.shadowBlur=0;
+    drawView(g,a,t,px,py,w,ph); if(m) drawView(g,b,t,px,py,w,ph,m);
+    T(timecode(t),px+4,py+ph+10,"#fafafa","600 11px Consolas,monospace");
+    T(seq.objects[m>.5?b:a].name,px+w-4,py+ph+10,"#a3a3a3","11px 'Segoe UI'","right");
+  } else if(S.drag&&S.drag.label){
+    const s=S.drag.label(); g.font="11px Consolas,monospace"; const w=g.measureText(s).width+12, px=clamp(S.mouse.x+12,0,W-w), py=clamp(S.mouse.y-24,2,H-20);
+    R(px,py,w,18,"#fafafa",4); T(s,px+6,py+9,"#171717","11px Consolas,monospace");
+  }
+}
+
+/* ───────────────────────── Monitors ───────────────────────── */
+function fit2d(c){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;const w=Math.round(r.width*d),h=Math.round(r.height*d);if(c.width!==w||c.height!==h){c.width=w;c.height=h;}const x=c.getContext("2d");x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,r.width,r.height);return [x,r.width,r.height];}
+let bankTiles=[];
+function drawMonitors(){
+  if(!S.monitor) return;
+  const t=clamp(S.time,0,seq.dur-.001);
+  {
+    const [c,w,h]=fit2d($("#program")); const pw=Math.min(w-12,(h-12)*16/9), ph=pw*9/16, px=(w-pw)/2, py=(h-ph)/2;
+    const [a,b,m]=programAt(t); drawView(c,a,t,px,py,pw,ph); if(m) drawView(c,b,t,px,py,pw,ph,m);
+    c.strokeStyle="#ffffff30"; c.lineWidth=1; c.strokeRect(px+pw*.05,py+ph*.05,pw*.9,ph*.9);
+    c.strokeRect(px+pw/2-6,py+ph/2,12,0); c.strokeRect(px+pw/2,py+ph/2-6,0,12);
+    const bar=(ph-pw/2.39)/2; if(bar>0){c.fillStyle="#000a";c.fillRect(px,py,pw,bar);c.fillRect(px,py+ph-bar,pw,bar);}
+    c.font="600 11px Consolas,monospace"; c.fillStyle="#fafafa"; c.textBaseline="middle"; c.textAlign="left";
+    const v=viewAt(m>.5?b:a,t);
+    c.fillText(`${Math.round(v.focal)}mm  T2.8  2.39:1`,px+8,py+ph-10); c.textAlign="right"; c.fillText(timecode(S.time),px+pw-8,py+ph-10);
+    $("#progInfo").textContent=seq.objects[a].name+(m?`  →  ${seq.objects[b].name}  ${Math.round(m*100)}%`:"");
+  }
+  {
+    const [c,w,h]=fit2d($("#bank")); const cams=cameras(), [a,b,m]=programAt(t), live=m>.5?b:a;
+    let best={s:0};
+    for(let cols=1;cols<=cams.length;cols++){const rowsN=Math.ceil(cams.length/cols);const s=Math.min((w-6-(cols-1)*6)/cols,((h-6-(rowsN-1)*6)/rowsN)*16/9);if(s>best.s)best={s,cols,rowsN};}
+    const tw=best.s, th=tw*9/16, ox=(w-(best.cols*tw+(best.cols-1)*6))/2, oy=(h-(best.rowsN*th+(best.rowsN-1)*6))/2;
+    bankTiles=[];
+    cams.forEach((cam,i)=>{
+      const px=ox+(i%best.cols)*(tw+6), py=oy+Math.floor(i/best.cols)*(th+6);
+      drawView(c,cam,t,px,py,tw,th);
+      c.strokeStyle=cam===live?"#ef4444":"#404040"; c.lineWidth=cam===live?3:1; c.strokeRect(px,py,tw,th);
+      c.fillStyle=seq.objects[cam].color; c.fillRect(px+4,py+4,18,16);
+      c.fillStyle="#0a0a0a"; c.font="700 11px 'Segoe UI'"; c.textAlign="center"; c.textBaseline="middle"; c.fillText(i+1,px+13,py+12);
+      bankTiles.push({cam,x:px,y:py,w:tw,h:th});
+    });
+  }
+}
+
+/* ───────────────────────── Outliner ───────────────────────── */
+let rowsSig="";
+const fmt=(tr,v)=>{
+  if(!v) return "—";
+  if(tr.kind==="bool") return v[0]>.5?"On":"Off";
+  if(tr.kind==="enum") return tr.options[v[0]];
+  if(tr.kind==="color") return `<span style="display:inline-block;width:26px;height:10px;border-radius:3px;background:${rgb(v)}"></span>`;
+  if(tr.kind==="vec3") return v.map((n,i)=>`<span style="color:${AXIS[i]}">${n.toFixed(1)}</span>`).join(" ");
+  const d=Math.abs(tr.max)<1?3:Math.abs(v[0])>=100?0:2; return v[0].toFixed(d)+(tr.unit||"");
+};
+const typeIcon={camera:"video-camera",actor:"user",prop:"cube",light:"light-bulb-on",environment:"fog",audio:"music-note"};
+function updateOutliner(list){
+  const host=$("#rowsIn");
+  const sig=JSON.stringify([list.map(r=>[r.obj,r.tr&&r.tr.id,r.h,seq.objects[r.obj].collapsed,r.tr&&[r.tr.muted,r.tr.solo,r.tr.locked,r.tr.curves]]),S.selTrack,seq.objects.length]);
+  if(sig!==rowsSig){
+    rowsSig=sig;
+    host.innerHTML=list.map(r=>{
+      const o=seq.objects[r.obj];
+      if(!r.tr) return `<div class="row obj" style="top:${r.y}px;height:${r.h}px">
+        <button class="btn t" data-a="collapse" data-o="${r.obj}" title="Collapse">${icon(o.collapsed?"nav-arrow-right":"nav-arrow-down")}</button>
+        <span style="color:${o.color};display:flex">${icon(typeIcon[o.kind])}</span><span class="name">${o.name}</span>
+        <button class="btn t quiet" data-a="add" data-o="${r.obj}" title="Add a property track from any component">${icon("plus")}</button></div>`;
+      const t=r.tr;
+      return `<div class="row ${S.selTrack===t.id?"sel":""}" style="top:${r.y}px;height:${r.h}px;padding-left:22px${t.curves?";align-items:flex-start;padding-top:4px":""}" data-tr="${t.id}">
+        <span class="name" title="${t.comp}.${t.name}">${t.name.replace("focal_length_mm","focal_length")} <span class="comp">${t.type==="prop"&&t.kind==="vec3"?"":t.comp.replace("Component","")}</span></span>
+        ${t.type==="prop"?`<span class="val" data-a="value" data-t="${t.id}" title="Drag to change. Keys at the playhead."></span>
+        <button class="btn t" data-a="prev" data-t="${t.id}" title="Previous key">‹</button>
+        <button class="btn t" data-a="key" data-t="${t.id}" title="Add or remove a key (K)">◆</button>
+        <button class="btn t" data-a="next" data-t="${t.id}" title="Next key">›</button>
+        ${continuous(t)?`<button class="btn t quiet ${t.curves?"act":""}" data-a="curves" data-t="${t.id}" title="Curve lane (C)">${icon("graph-up")}</button>`:""}`:""}
+        <button class="btn t quiet ${t.muted?"act":""}" data-a="muted" data-t="${t.id}" title="Mute">M</button>
+        <button class="btn t quiet ${t.solo?"act":""}" data-a="solo" data-t="${t.id}" title="Solo">S</button>
+        <button class="btn t quiet ${t.locked?"act":""}" data-a="locked" data-t="${t.id}" title="Lock">${icon("lock")}</button></div>`;
+    }).join("");
+  }
+  host.style.top=-S.scrollY+"px";
+  for(const el of host.querySelectorAll('[data-a="value"]')){
+    const tr=trackById(+el.dataset.t); if(!tr) continue;
+    const h=fmt(tr,evaluate(tr,S.time)); if(el._h!==h){el.innerHTML=h;el._h=h;}
+    el.parentElement.querySelector('[data-a="key"]').classList.toggle("act",tr.keys.some(k=>Math.abs(k.t-S.time)<.5/seq.fps));
+  }
+}
+
+/* ───────────────────────── Details ───────────────────────── */
+let detSig="";
+function updateDetails(){
+  const host=$("#det"), ks=selectedKeys();
+  const sig=JSON.stringify([ks.map(k=>[k.k.id,k.k.t,k.k.v,k.k.i,k.k.name]),S.sel,S.sel&&[seq.shots,seq.tracks.flatMap(t=>t.clips||[]),seq.markers]]);
+  if(sig===detSig||host.contains(document.activeElement)) return; detSig=sig;
+  const field=(label,attr,val)=>`<div class="f"><label>${label}</label><input ${attr} value="${val}"></div>`;
+  let h="";
+  if(ks.length===1&&ks[0].tr.type==="prop"){
+    const {tr,k}=ks[0];
+    h=`<div class="path">${seq.objects[tr.obj].name} › ${tr.comp} › <b>${tr.name}</b></div>`+field("Frame",'data-d="kt"',Math.round(k.t*seq.fps));
+    if(tr.kind==="vec3"||tr.kind==="color") h+=k.v.slice(0,3).map((v,i)=>field((tr.kind==="vec3"?"XYZ":"RGB")[i],`data-d="kv" data-c="${i}"`,+v.toFixed(3))).join("");
+    else if(tr.kind==="enum") h+=`<div class="f"><label>Value</label><select data-d="kv" data-c="0">${tr.options.map((o,i)=>`<option value="${i}" ${i===k.v[0]?"selected":""}>${o}</option>`).join("")}</select></div>`;
+    else h+=field("Value",'data-d="kv" data-c="0"',+k.v[0].toFixed(3));
+    if(continuous(tr)) h+=`<div class="f"><label>Interpolation</label><div class="seg">${["auto","ease","linear","step"].map(i=>`<button class="btn ${k.i===i?"on":""}" data-i="${i}">${i[0].toUpperCase()+i.slice(1)}</button>`).join("")}</div></div>`;
+  } else if(ks.length){
+    const ts=ks.map(k=>k.k.t);
+    h=`<div class="path">${ks.length} keys selected, ${((Math.max(...ts)-Math.min(...ts))*seq.fps).toFixed(0)} frames</div>
+    <div class="f"><label>Interpolation</label><div class="seg">${["auto","ease","linear","step"].map(i=>`<button class="btn" data-i="${i}">${i[0].toUpperCase()+i.slice(1)}</button>`).join("")}</div></div>
+    <p class="hint">Drag a yellow bar beside the selection to retime the keys together.</p>`;
+  } else if(S.sel&&S.sel.type==="shot"){
+    const i=seq.shots.findIndex(s=>s.id===S.sel.id), s=seq.shots[i];
+    if(s) h=`<div class="path">Camera cut › <b>SH${String((i+1)*10).padStart(3,"0")}</b></div>
+    <div class="f"><label>Camera</label><select data-d="cam">${cameras().map(c=>`<option value="${c}" ${c===s.cam?"selected":""}>${seq.objects[c].name}</option>`).join("")}</select></div>
+    ${field("Start frame",'data-d="ss"',Math.round(s.s*seq.fps))}${field("Length",'data-d="sl"',Math.round((s.e-s.s)*seq.fps))}${i?field("Dissolve",'data-d="sb"',Math.round(s.blend*seq.fps)):""}`;
+  } else if(S.sel&&S.sel.type==="clip"){
+    const c=seq.tracks.flatMap(t=>t.clips||[]).find(c=>c.id===S.sel.id);
+    if(c) h=`<div class="path">Clip › <b>${c.name}</b></div>${field("Start frame",'data-d="cs"',Math.round(c.s*seq.fps))}${field("End frame",'data-d="ce"',Math.round(c.e*seq.fps))}${field("Ease in",'data-d="cfi"',Math.round(c.fi*seq.fps))}${field("Ease out",'data-d="cfo"',Math.round(c.fo*seq.fps))}`;
+  } else if(S.sel&&S.sel.type==="marker"){
+    const m=seq.markers.find(m=>m.id===S.sel.id);
+    if(m) h=`<div class="path">Marker</div>${field("Name",'data-d="mn"',m.name)}${field("Frame",'data-d="mt"',Math.round(m.t*seq.fps))}`;
+  }
+  host.innerHTML=h||`<p class="hint">Select a key, cut, clip or marker.<br><br><kbd>Space</kbd> play &nbsp;<kbd>1</kbd>–<kbd>3</kbd> cut to camera<br><kbd>B</kbd> blade &nbsp;<kbd>S</kbd> split at playhead<br><kbd>K</kbd> key &nbsp;<kbd>M</kbd> marker &nbsp;<kbd>I</kbd>/<kbd>O</kbd> range<br><kbd>↑</kbd>/<kbd>↓</kbd> previous / next cut<br><kbd>C</kbd> curve lane &nbsp;<kbd>F</kbd> fit<br><kbd>Alt</kbd>+drag duplicates keys<br><br>Wheel zooms, <kbd>Ctrl</kbd>+wheel pans, <kbd>Shift</kbd>+wheel scrolls tracks.</p>`;
+}
+$("#det").addEventListener("change",e=>{
+  const el=e.target, d=el.dataset.d; if(!d) return;
+  const n=parseFloat(el.value); if(d!=="mn"&&!isFinite(n)) return;
+  pushUndo(); const f=n/seq.fps, ks=selectedKeys();
+  const i=S.sel?seq.shots.findIndex(s=>s.id===S.sel.id):-1, c=S.sel&&seq.tracks.flatMap(t=>t.clips||[]).find(c=>c.id===S.sel.id), m=S.sel&&seq.markers.find(m=>m.id===S.sel.id);
+  if(d==="kt") ks[0].k.t=clamp(f,0,seq.dur);
+  if(d==="kv") ks[0].k.v[+el.dataset.c]=n;
+  if(d==="cam") seq.shots[i].cam=n;
+  if(d==="ss") rollCut(i,f);
+  if(d==="sl"&&i<seq.shots.length-1) rollCut(i+1,seq.shots[i].s+f);
+  if(d==="sb"){seq.shots[i].blend=Math.max(0,f);clampBlends();}
+  if(d==="cs") c.s=clamp(f,0,c.e-.1); if(d==="ce") c.e=clamp(f,c.s+.1,seq.dur);
+  if(d==="cfi") c.fi=clamp(f,0,c.e-c.s-c.fo); if(d==="cfo") c.fo=clamp(f,0,c.e-c.s-c.fi);
+  if(d==="mn") m.name=el.value; if(d==="mt") m.t=clamp(f,0,seq.dur);
+  sortAll(); el.blur(); changed();
+});
+$("#det").addEventListener("click",e=>{
+  const b=e.target.closest("[data-i]"); if(!b) return;
+  setInterp(b.dataset.i);
+});
+function setInterp(i){pushUndo();for(const {tr,k} of selectedKeys()) if(tr.type==="prop"&&continuous(tr)) k.i=i; changed();}
+
+/* ───────────────────────── Chrome ───────────────────────── */
+$("#tabs").innerHTML=`<div class="tab">${icon("cube")}Courtyard.level</div><div class="tab on">${icon("movie")}SQ_Courtyard_Arrival.sequence</div><div class="grow"></div><div class="tab" style="border:0;color:var(--muted)">Mockup · sample data, nothing is saved</div>`;
+const B=(a,ic,title,extra="",label="")=>`<button class="btn ${extra}" data-a="${a}" title="${title}" aria-label="${title}">${ic?icon(ic):""}${label}</button>`;
+function buildBar(){
+  $("#bar").innerHTML=B("start","skip-prev","Go to start (Home)")+B("prevcut","fast-arrow-left","Previous cut (↑)")+B("back","chevron-left","Previous frame (←)")
+  +B("play",S.playing?"pause":"play","Play / pause (Space)","primary")+B("fwd","chevron-right","Next frame (→)")+B("nextcut","fast-arrow-right","Next cut (↓)")+B("end","skip-next","Go to end (End)")
+  +B("loop","repeat","Loop playback",S.loop?"on":"")+B("speed","","Playback speed","",S.speed+"×")
+  +`<span class="div"></span><div class="tc" id="tc" title="Click to type a frame"></div><span class="sub" id="sub"></span><span class="div"></span>`
+  +B("select","cursor-pointer","Select (V)",S.tool==="select"?"on":"","")+B("blade","scissor","Blade: split cuts and clips (B)",S.tool==="blade"?"on":"")+B("hand","drag-hand-gesture","Pan (H)",S.tool==="hand"?"on":"")
+  +`<span class="div"></span>`+B("snap","magnet","Snap (N)",S.snap?"on":"")+B("autokey","","Auto-key: changing a value writes a key","rec "+(S.autokey?"on":""),"● Auto-key")
+  +B("marker","triangle-flag","Add marker (M)")+B("split","cut","Split cut at playhead (S)")
+  +`<span class="div"></span>`+B("undo","undo","Undo (Ctrl+Z)")+B("redo","redo","Redo (Ctrl+Y)")
+  +`<span class="grow"></span>`+B("fit","maximize","Fit sequence (F)")+B("monitor","media-video","Show monitors",S.monitor?"on":"","Monitors")+B("addobj","plus","Add a track","","Track");
+}
+const KIND_HINT={ruler:"Drag to scrub · Shift+drag sets the playback range · double-click adds a marker",strip:"Hover to preview any frame · drag to scrub · double-click to fit that shot",
+  shot:"Click to select · right-click to change camera · double-click to fit",roll:"Drag to roll the cut: both shots change, the length does not",blend:"Drag to set a cross-dissolve",
+  key:"Drag to move (snaps) · Shift adds to selection · Alt duplicates · right-click for interpolation",summary:"All keys of this object at this time",clip:"Drag to move · edges trim · top dots ease",
+  trim:"Drag to trim",fade:"Drag to set the ease",retime:"Drag to retime the selected keys",navThumb:"Drag to pan",navEdge:"Drag to zoom",event:"Drag to move the event",marker:"Drag to move · select to rename",range:"Drag to set the playback range",empty:"Drag to box-select",row:"Drag to box-select · double-click adds a key"};
+let flashUntil=0;
+function flash(msg){S.msg=msg;flashUntil=performance.now()+2200;}
+function updateStatus(){
+  const h=S.hover&&S.hover.type;
+  const hint=performance.now()<flashUntil?`<b>${S.msg}</b>`:S.tool==="blade"?"Blade: click a cut or a clip to split it":(KIND_HINT[h]||"Space play · 1–3 cut to camera · wheel zoom");
+  const html=`<span>${hint}</span><span class="grow"></span><span>${S.keys.size} keys selected</span><span>${seq.shots.length} shots</span><span>${seq.fps} fps</span><span>${Math.round(S.pps)} px/s</span>`;
+  const el=$("#status"); if(el._h!==html){el.innerHTML=html;el._h=html;}
+  const tc=$("#tc"); if(tc&&!tc.querySelector("input")) tc.textContent=timecode(S.time);
+  const sub=$("#sub"); if(sub) sub.textContent=`f ${Math.round(S.time*seq.fps)} / ${Math.round(seq.dur*seq.fps)}`;
+  $("#pinStrip").innerHTML!==undefined;
+}
+$("#pinStrip").innerHTML=`<div style="display:flex;gap:6px;align-items:center;font-weight:600">${icon("video-camera")}Camera output</div><div style="color:var(--muted);font-size:11px">What the sequence shows,<br>frame by frame</div>`;
+$("#pinCuts").innerHTML=`${icon("scissor")}<b style="font-weight:600">Camera cuts</b><span class="grow"></span><span style="color:var(--muted);font-size:11px">keys 1–3</span>`;
+
+/* ───────────────────────── Actions ───────────────────────── */
+function fit(a=0,b=seq.dur){S.userView=!(a===0&&b===seq.dur);S.pps=clamp((W-60)/Math.max(b-a,.5),8,900);S.scrollT=a-24/S.pps;changed();}
+function seek(t){S.time=clamp(t,0,seq.dur);changed();}
+function nextCut(dir){const c=[...seq.shots.map(s=>s.s),seq.dur];const t=dir>0?c.find(v=>v>S.time+.001):[...c].reverse().find(v=>v<S.time-.001);if(t!==undefined)seek(t);}
+function togglePlay(dir=1){if(!S.playing&&S.time>=seq.range[1]-.01&&dir>0)S.time=seq.range[0];S.playing=!S.playing;S.dir=dir;last=performance.now();buildBar();changed();}
+function zoomAt(f,px){S.userView=true;const t=tAt(px);S.pps=clamp(S.pps*f,8,900);S.scrollT=t-px/S.pps;changed();}
+function addMarker(t){pushUndo();const m={id:nid(),t:snapFrame(t),name:"Marker "+(seq.markers.length+1)};seq.markers.push(m);S.sel={type:"marker",id:m.id};S.keys.clear();changed();}
+function deleteSelection(){
+  if(!S.keys.size&&!S.sel) return; pushUndo();
+  if(S.keys.size){for(const tr of seq.tracks){if(tr.locked)continue;if(tr.keys)tr.keys=tr.keys.filter(k=>!S.keys.has(k.id));if(tr.events)tr.events=tr.events.filter(k=>!S.keys.has(k.id));}S.keys.clear();}
+  else if(S.sel.type==="shot") deleteShot(seq.shots.findIndex(s=>s.id===S.sel.id));
+  else if(S.sel.type==="clip") for(const tr of seq.tracks){if(tr.clips&&!tr.locked)tr.clips=tr.clips.filter(c=>c.id!==S.sel.id);}
+  else if(S.sel.type==="marker") seq.markers=seq.markers.filter(m=>m.id!==S.sel.id);
+  S.sel=null; changed();
+}
+function toggleKey(tr){
+  if(tr.locked) return; pushUndo();
+  const t=snapFrame(S.time), k=tr.keys.find(k=>Math.abs(k.t-t)<.5/seq.fps);
+  if(k){tr.keys.splice(tr.keys.indexOf(k),1);S.keys.delete(k.id);}else{const n=addKey(tr.id,t);S.keys=new Set([n.id]);S.sel=null;}
+  changed();
+}
+function keyJump(tr,dir){const ts=tr.keys.map(k=>k.t);const t=dir>0?ts.find(v=>v>S.time+.001):[...ts].reverse().find(v=>v<S.time-.001);if(t!==undefined)seek(t);}
+function bladeAt(h,t){
+  t=snapTime(t);
+  if(h.type==="clip"||h.type==="trim"){
+    const tr=trackById(h.tr), c=tr.clips.find(c=>c.id===h.id); if(t-c.s<.1||c.e-t<.1||tr.locked)return;
+    pushUndo(); const tail={...c,id:nid(),s:t,fi:0}; c.e=t; c.fo=0; tr.clips.push(tail); tr.clips.sort((a,b)=>a.s-b.s);
+  } else { pushUndo(); if(splitShot(t)<0) undoStack.pop(); }
+  changed();
+}
+
+/* ───────────────────────── Menus ───────────────────────── */
+let menu=null;
+function closeMenu(){menu&&menu.remove();menu=null;}
+function openMenu(cx,cy,items){
+  closeMenu(); menu=document.createElement("div"); menu.className="menu"; menu.setAttribute("role","menu");
+  for(const it of items){
+    if(it==="-"){menu.appendChild(document.createElement("hr"));continue;}
+    if(it.head){const d=document.createElement("div");d.className="h";d.textContent=it.head;menu.appendChild(d);continue;}
+    const b=document.createElement("button"); b.innerHTML=it.label+(it.key?`<span>${it.key}</span>`:""); b.onclick=()=>{closeMenu();it.run();}; menu.appendChild(b);
+  }
+  document.body.appendChild(menu);
+  menu.style.left=Math.min(cx,innerWidth-menu.offsetWidth-6)+"px"; menu.style.top=Math.min(cy,innerHeight-menu.offsetHeight-6)+"px";
+}
+addEventListener("pointerdown",e=>{if(menu&&!menu.contains(e.target))closeMenu();},true);
+function addTrackItems(objIndex){
+  const o=seq.objects[objIndex], have=new Set(seq.tracks.filter(t=>t.obj===objIndex).map(t=>t.comp+"."+t.name));
+  const out=[]; let comp="";
+  for(const [c,name,kind,extra,def] of ADDABLE[o.kind]){
+    if(have.has(c+"."+name)) continue;
+    if(c!==comp){comp=c;out.push({head:c});}
+    out.push({label:name,key:kind,run:()=>{pushUndo();const k={id:nid(),t:snapFrame(S.time),v:Array.isArray(def)?def.slice():[def],i:kind==="bool"?"step":"auto"};
+      const tr={id:nid(),obj:objIndex,comp:c,name,type:"prop",kind,role:null,muted:false,solo:false,locked:false,curves:false,keys:[k],...extra};
+      seq.tracks.push(tr);o.collapsed=false;S.selTrack=tr.id;flash(`Added ${o.name} › ${c}.${name}`);changed();}});
+  }
+  return out.length?out:[{head:"Every listed property is already tracked"}];
+}
+function contextMenu(e,h,t){
+  const items=[];
+  if(h&&h.type==="key"){
+    if(!S.keys.has(h.id)){S.keys=new Set([h.id]);S.sel=null;}
+    items.push({head:"Interpolation"},...["auto","ease","linear","step"].map(i=>({label:i[0].toUpperCase()+i.slice(1),run:()=>setInterp(i)})),"-",{label:"Delete keys",key:"Del",run:deleteSelection});
+  } else if(h&&["shot","roll","blend","strip","cutsBg"].includes(h.type)){
+    const i=h.id?seq.shots.findIndex(s=>s.id===h.id):shotIndexAt(t), s=seq.shots[i];
+    S.sel={type:"shot",id:s.id};S.keys.clear();
+    items.push({head:"Look through"},...cameras().map((c,n)=>({label:(c===s.cam?"✓ ":"")+seq.objects[c].name,key:n+1,run:()=>{pushUndo();s.cam=c;changed();}})),"-");
+    if(i) items.push({label:"Hard cut",run:()=>{pushUndo();s.blend=0;changed();}},{label:"Cross-dissolve 1 s",run:()=>{pushUndo();s.blend=1;clampBlends();changed();}},"-");
+    items.push({label:"Split here",key:"S",run:()=>{pushUndo();splitShot(snapFrame(t));changed();}},{label:"Set range to shot",run:()=>{seq.range=[s.s,s.e];changed();}},{label:"Delete shot",key:"Del",run:deleteSelection});
+  } else if(h&&h.tr&&trackById(h.tr).type==="prop"){
+    const tr=trackById(h.tr);
+    items.push({label:"Add key here",run:()=>{pushUndo();const k=addKey(tr.id,snapFrame(t));if(k)S.keys=new Set([k.id]);changed();}},{label:tr.curves?"Show as dope lane":"Show as curve lane",key:"C",run:()=>{tr.curves=!tr.curves;changed();}},"-",{label:"Remove track",run:()=>{pushUndo();seq.tracks=seq.tracks.filter(x=>x!==tr);changed();}});
+  } else if(h&&h.obj!==undefined&&!h.tr) items.push(...addTrackItems(h.obj));
+  else items.push({label:"Add marker here",key:"M",run:()=>addMarker(t)},{label:"Fit sequence",key:"F",run:()=>fit()});
+  openMenu(e.clientX,e.clientY,items); changed();
+}
+
+/* ───────────────────────── Pointer ───────────────────────── */
+const local=e=>{const r=cv.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
+function cursorFor(h){
+  if(S.tool==="hand") return "grab";
+  if(S.tool==="blade"&&h&&["shot","clip","strip"].includes(h.type)) return "crosshair";
+  if(!h) return "default";
+  return {roll:"col-resize",trim:"ew-resize",range:"ew-resize",navEdge:"ew-resize",retime:"ew-resize",blend:"ew-resize",fade:"ew-resize",key:h.comp!==undefined?"move":"pointer",
+    clip:"grab",event:"grab",marker:"pointer",navThumb:"grab",summary:"pointer",shot:"pointer",ruler:"text",strip:"text"}[h.type]||"default";
+}
+cv.addEventListener("pointerdown",e=>{
+  cv.focus(); closeMenu();
+  const p=local(e), h=findHit(p.x,p.y), t=tAt(p.x); S.mouse=p;
+  if(e.button===2) return;
+  if(e.button===1||S.tool==="hand"||(h&&h.type.startsWith("nav"))) S.userView=true;
+  cv.setPointerCapture(e.pointerId);
+  if(e.button===1||S.tool==="hand"){S.drag={type:"pan",x:p.x,y:p.y};return;}
+  if(!h) return;
+  if(S.tool==="blade"&&["shot","clip","trim","strip","cutsBg"].includes(h.type)){bladeAt(h,t);return;}
+  const start=(o)=>{S.drag={x0:p.x,y0:p.y,t0:t,moved:false,before:snapshot(),...o};};
+  const scrub=()=>{start({type:"scrub"});seek(snapFrame(t));S.playing&&togglePlay();};
+  switch(h.type){
+    case "ruler": if(e.shiftKey){start({type:"newrange",a:snapTime(t)});}else scrub(); break;
+    case "strip": case "cutsBg": scrub(); break;
+    case "range": start({type:"range",edge:h.edge,label:()=>timecode(seq.range[h.edge])}); break;
+    case "marker": {const m=seq.markers.find(m=>m.id===h.id);S.sel={type:"marker",id:m.id};S.keys.clear();start({type:"marker",id:m.id,grab:t-m.t,label:()=>timecode(seq.markers.find(x=>x.id===m.id).t)});break;}
+    case "shot": {S.sel={type:"shot",id:h.id};S.keys.clear();start({type:"scrub",soft:true});break;}
+    case "roll": {const i=seq.shots.findIndex(s=>s.id===h.id);S.sel={type:"shot",id:h.id};S.keys.clear();start({type:"roll",i,label:()=>`${timecode(seq.shots[i].s)}  ◂${Math.round((seq.shots[i-1].e-seq.shots[i-1].s)*seq.fps)}f | ${Math.round((seq.shots[i].e-seq.shots[i].s)*seq.fps)}f▸`});break;}
+    case "blend": {const i=seq.shots.findIndex(s=>s.id===h.id);S.sel={type:"shot",id:h.id};S.keys.clear();start({type:"blend",i,label:()=>seq.shots[i].blend?`Dissolve ${Math.round(seq.shots[i].blend*seq.fps)}f`:"Hard cut"});break;}
+    case "key": case "event": {
+      if(e.shiftKey){S.keys.has(h.id)?S.keys.delete(h.id):S.keys.add(h.id);}
+      else if(!S.keys.has(h.id)) S.keys=new Set([h.id]);
+      S.sel=null; S.selTrack=h.tr;
+      if(!S.keys.has(h.id)) break;
+      if(h.comp!==undefined){
+        const k=trackById(h.tr).keys.find(k=>k.id===h.id);
+        start({type:"curve",tr:h.tr,id:h.id,comp:h.comp,range:h.range,h:h.h,v0:k.v[h.comp],grab:t-k.t,label:()=>{const k=trackById(h.tr).keys.find(x=>x.id===h.id);return `${timecode(k.t)}  ${k.v[h.comp].toFixed(3)}`;}});
+      } else startKeys(e,p,t,h.id);
+      break;
+    }
+    case "summary": {
+      const ids=seq.tracks.filter(tr=>tr.obj===h.obj).flatMap(tr=>(tr.keys||tr.events||[]).filter(k=>Math.abs(k.t-h.t)<1e-3).map(k=>k.id));
+      if(!e.shiftKey&&!ids.every(i=>S.keys.has(i))) S.keys=new Set(ids); else ids.forEach(i=>S.keys.add(i));
+      S.sel=null; startKeys(e,p,t,ids[0]); break;
+    }
+    case "clip": case "trim": case "fade": {
+      const tr=trackById(h.tr), c=tr.clips.find(c=>c.id===h.id); S.sel={type:"clip",id:c.id}; S.keys.clear(); S.selTrack=tr.id;
+      if(!tr.locked) start({type:h.type,tr:h.tr,id:h.id,edge:h.edge,orig:{...c},label:()=>{const c=trackById(h.tr).clips.find(x=>x.id===h.id);return h.type==="fade"?`Ease ${Math.round(c[h.edge]*seq.fps)}f`:`${timecode(c.s)} → ${timecode(c.e)}`;}});
+      break;
+    }
+    case "retime": {const r=retimeBounds();start({type:"retime",edge:h.edge,a:r.a,b:r.b,orig:r.ks.map(k=>({id:k.k.id,t:k.k.t})),label:()=>{const r=retimeBounds();return r?`${((r.b-r.a)*seq.fps).toFixed(0)}f`:"";}});break;}
+    case "nav": {const m=navMap(), span=W/S.pps; S.scrollT=m.t(p.x)-span/2; start({type:"navThumb",map:navMap(),off:span/2}); break;}
+    case "navThumb": {const m=navMap(); start({type:"navThumb",map:m,off:m.t(p.x)-S.scrollT}); break;}
+    case "navEdge": start({type:"navEdge",edge:h.edge,map:navMap(),other:h.edge==="a"?tAt(W):S.scrollT}); break;
+    case "row": case "empty":
+      if(!e.shiftKey){S.keys.clear();S.sel=null;} S.selTrack=h.tr||null;
+      start({type:"marquee",base:new Set(S.keys),sy:S.scrollY}); break;
+  }
+  changed();
+});
+function startKeys(e,p,t,anchorId){
+  const before=snapshot();
+  const sel=selectedKeys(); const anchor=sel.find(k=>k.k.id===anchorId)||sel[0]; if(!anchor) return;
+  S.drag={type:"keys",x0:p.x,y0:p.y,t0:t,moved:false,before,alt:e.altKey,anchorT:anchor.k.t,grab:t-anchor.k.t,anchorId:anchor.k.id,
+    label:()=>{const a=selectedKeys().find(k=>k.k.id===S.drag.anchorId); if(!a) return ""; const d=Math.round((a.k.t-S.drag.anchorT)*seq.fps); return `${timecode(a.k.t)}  ${d>=0?"+":""}${d}f`;}};
+}
+cv.addEventListener("pointermove",e=>{
+  const p=local(e); S.mouse=p;
+  const d=S.drag;
+  if(!d){S.hover=findHit(p.x,p.y);cv.style.cursor=cursorFor(S.hover);changed();return;}
+  if(d.type==="pan"){S.scrollT-=(p.x-d.x)/S.pps;S.scrollY-=p.y-d.y;d.x=p.x;d.y=p.y;cv.style.cursor="grabbing";changed();return;}
+  if(!d.moved&&Math.hypot(p.x-d.x0,p.y-d.y0)<3) return;
+  if(!d.moved){
+    d.moved=true;
+    if(d.type==="keys"&&d.alt){
+      const map=new Map();
+      for(const {tr,k} of selectedKeys()){const c=structuredClone(k);c.id=nid();(tr.keys||tr.events).push(c);map.set(k.id,c.id);}
+      S.keys=new Set(map.values()); d.anchorId=map.get(d.anchorId);
+    }
+    if(d.type==="keys") d.orig=selectedKeys().filter(k=>!k.tr.locked).map(k=>({id:k.k.id,t:k.k.t}));
+  }
+  const t=tAt(p.x);
+  if(p.x>W-24&&d.type!=="navThumb"&&d.type!=="navEdge") S.scrollT+=8/S.pps;
+  if(p.x<24&&S.scrollT>-1&&d.type!=="navThumb"&&d.type!=="navEdge") S.scrollT-=8/S.pps;
+  switch(d.type){
+    case "scrub": seek(snapFrame(t)); break;
+    case "newrange": {const b=snapTime(t);seq.range=[clamp(Math.min(d.a,b),0,seq.dur),clamp(Math.max(d.a,b),0,seq.dur)];break;}
+    case "range": {const v=clamp(snapTime(t),0,seq.dur);seq.range[d.edge]=d.edge?Math.max(v,seq.range[0]+.1):Math.min(v,seq.range[1]-.1);break;}
+    case "marker": seq.markers.find(m=>m.id===d.id).t=clamp(snapTime(t-d.grab),0,seq.dur); break;
+    case "roll": rollCut(d.i,snapTime(t)); break;
+    case "blend": {seq.shots[d.i].blend=snapFrame(Math.max(0,2*(t-seq.shots[d.i].s)));clampBlends();break;}
+    case "keys": {
+      const target=snapTime(d.anchorT+(t-d.t0),S.keys);
+      const delta=clamp(target-d.anchorT,-Math.min(...d.orig.map(o=>o.t)),seq.dur-Math.max(...d.orig.map(o=>o.t)));
+      const now=new Map(selectedKeys().map(k=>[k.k.id,k.k]));
+      for(const o of d.orig) now.get(o.id).t=o.t+delta;
+      sortAll(); break;
+    }
+    case "curve": {
+      const tr=trackById(d.tr), k=tr.keys.find(k=>k.id===d.id);
+      const [lo,hi]=d.range;
+      let v=d.v0-(p.y-d.y0)/(d.h-12)*(hi-lo);
+      if(tr.min!==undefined) v=clamp(v,tr.min,tr.max); if(tr.kind==="color") v=clamp(v,0,1);
+      k.v[d.comp]=v;
+      if(!e.shiftKey) k.t=clamp(snapTime(t-d.grab,new Set([k.id])),0,seq.dur);
+      tr.keys.sort((a,b)=>a.t-b.t); break;
+    }
+    case "clip": case "trim": case "fade": {
+      const tr=trackById(d.tr), c=tr.clips.find(c=>c.id===d.id), o=d.orig, len=o.e-o.s, ex=new Set([c.id]);
+      if(d.type==="clip"){let s=snapTime(o.s+(t-d.t0),ex); if(S.snapLine===null){const end=snapTime(o.e+(t-d.t0),ex); if(S.snapLine!==null) s=end-len;} c.s=clamp(s,0,seq.dur-len);c.e=c.s+len;}
+      else if(d.type==="trim"){const v=snapTime(t,ex); if(d.edge==="s")c.s=clamp(v,0,c.e-.2); else c.e=clamp(v,c.s+.2,seq.dur); c.fi=Math.min(c.fi,c.e-c.s); c.fo=Math.min(c.fo,c.e-c.s-c.fi);}
+      else { if(d.edge==="fi") c.fi=snapFrame(clamp(t-c.s,0,c.e-c.s-c.fo)); else c.fo=snapFrame(clamp(c.e-t,0,c.e-c.s-c.fi)); }
+      break;
+    }
+    case "retime": {
+      const v=snapTime(t,S.keys), pivot=d.edge==="a"?d.b:d.a, from=d.edge==="a"?d.a:d.b;
+      let f=(v-pivot)/(from-pivot); if(Math.abs(v-pivot)<.1) break; f=Math.max(f,.02);
+      const now=new Map(selectedKeys().map(k=>[k.k.id,k.k]));
+      for(const o of d.orig) now.get(o.id).t=snapFrame(clamp(pivot+(o.t-pivot)*f,0,seq.dur));
+      sortAll(); break;
+    }
+    case "navThumb": S.scrollT=d.map.t(p.x)-d.off; break;
+    case "navEdge": {const v=d.map.t(p.x); const a=d.edge==="a"?Math.min(v,d.other-.5):d.other, b=d.edge==="b"?Math.max(v,d.other+.5):d.other; S.pps=clamp(W/(b-a),8,900); S.scrollT=a; break;}
+    case "marquee": {
+      const y0=d.y0-(S.scrollY-d.sy);
+      S.marquee={x0:d.x0,y0,x1:p.x,y1:p.y};
+      const a=tAt(Math.min(d.x0,p.x)), b=tAt(Math.max(d.x0,p.x)), top=Math.min(y0,p.y), bot=Math.max(y0,p.y);
+      S.keys=new Set(d.base);
+      for(const row of rows()){
+        if(!row.tr) continue; const y=HEAD+row.y-S.scrollY; if(y+row.h<top||y>bot) continue;
+        for(const k of row.tr.keys||row.tr.events||[]) if(k.t>=a&&k.t<=b) S.keys.add(k.id);
+      }
+      break;
+    }
+  }
+  changed();
+});
+function endDrag(cancel){
+  const d=S.drag; if(!d) return; S.drag=null; S.marquee=null; S.snapLine=null;
+  if(d.moved&&d.before&&d.before!==snapshot()){
+    if(cancel){seq=JSON.parse(d.before);}else{undoStack.push(d.before);redoStack.length=0;}
+  }
+  changed();
+}
+cv.addEventListener("pointerup",()=>endDrag(false));
+cv.addEventListener("pointercancel",()=>endDrag(true));
+cv.addEventListener("pointerleave",()=>{if(!S.drag){S.hover=null;S.mouse=null;changed();}});
+cv.addEventListener("contextmenu",e=>{e.preventDefault();const p=local(e);contextMenu(e,findHit(p.x,p.y),clamp(tAt(p.x),0,seq.dur));});
+cv.addEventListener("dblclick",e=>{
+  const p=local(e), h=findHit(p.x,p.y), t=tAt(p.x); if(!h) return;
+  if(h.type==="ruler") addMarker(t);
+  else if(h.type==="shot"||h.type==="strip"){const s=h.id?seq.shots.find(s=>s.id===h.id):seq.shots[shotIndexAt(t)];fit(s.s,s.e);}
+  else if(h.type==="row"&&h.tr){const tr=trackById(h.tr);if(tr.type==="prop"){pushUndo();const k=addKey(tr.id,snapFrame(t));if(k){S.keys=new Set([k.id]);}changed();}}
+  else if(h.type==="nav"||h.type==="navThumb") fit();
+});
+cv.addEventListener("wheel",e=>{
+  e.preventDefault(); const p=local(e), dy=e.deltaY, dx=e.deltaX;
+  if(e.shiftKey) S.scrollY+=dy||dx;
+  else if(e.ctrlKey||Math.abs(dx)>Math.abs(dy)){S.userView=true;S.scrollT+=(dx||dy)/S.pps;}
+  else zoomAt(Math.exp(-dy*.0015),p.x);
+  changed();
+},{passive:false});
+$("#rows").addEventListener("wheel",e=>{e.preventDefault();S.scrollY+=e.deltaY;changed();},{passive:false});
+
+/* outliner and toolbar clicks */
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-a]");
+  if(!b){
+    const row=e.target.closest(".row[data-tr]"); if(row){S.selTrack=+row.dataset.tr;changed();}
+    if(e.target.id==="tc"&&!e.target.querySelector("input")) editTimecode(e.target);
+    return;
+  }
+  const a=b.dataset.a, tr=b.dataset.t&&trackById(+b.dataset.t);
+  const acts={start:()=>seek(seq.range[0]),end:()=>seek(seq.range[1]),back:()=>seek(snapFrame(S.time)-1/seq.fps),fwd:()=>seek(snapFrame(S.time)+1/seq.fps),
+    prevcut:()=>nextCut(-1),nextcut:()=>nextCut(1),play:()=>togglePlay(),loop:()=>S.loop=!S.loop,speed:()=>{const s=[.25,.5,1,2,4];S.speed=s[(s.indexOf(S.speed)+1)%s.length];},
+    select:()=>S.tool="select",blade:()=>S.tool="blade",hand:()=>S.tool="hand",snap:()=>S.snap=!S.snap,
+    autokey:()=>{S.autokey=!S.autokey;document.body.classList.toggle("recording",S.autokey);},
+    marker:()=>addMarker(S.time),split:()=>{pushUndo();if(splitShot(snapFrame(S.time))<0){undoStack.pop();flash("Too close to a cut to split");}},undo,redo,fit:()=>fit(),
+    monitor:()=>{S.monitor=!S.monitor;$("#top").classList.toggle("hidden",!S.monitor);$("#grip").classList.toggle("hidden",!S.monitor);},
+    addobj:()=>{const r=b.getBoundingClientRect();openMenu(r.left-120,r.bottom+4,[{head:"Track a property of…"},...seq.objects.map((o,i)=>({label:o.name,key:"›",run:()=>setTimeout(()=>openMenu(r.left-120,r.bottom+4,addTrackItems(i)))}))]);},
+    add:()=>{const r=b.getBoundingClientRect();openMenu(r.right,r.top,addTrackItems(+b.dataset.o));},
+    collapse:()=>{const o=seq.objects[+b.dataset.o];o.collapsed=!o.collapsed;},
+    key:()=>toggleKey(tr),prev:()=>keyJump(tr,-1),next:()=>keyJump(tr,1),curves:()=>tr.curves=!tr.curves,
+    muted:()=>tr.muted=!tr.muted,solo:()=>tr.solo=!tr.solo,locked:()=>tr.locked=!tr.locked};
+  if(acts[a]){acts[a]();if(a!=="value"){if(b.closest("#bar"))buildBar();changed();}}
+});
+function editTimecode(el){
+  el.innerHTML=`<input aria-label="Frame" style="width:96px;background:none;border:0;color:inherit;font:inherit;outline:none" value="${Math.round(S.time*seq.fps)}">`;
+  const i=el.firstChild; i.focus(); i.select();
+  i.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter"){const n=parseFloat(i.value);if(isFinite(n))seek(n/seq.fps);i.blur();}if(e.key==="Escape")i.blur();};
+  i.onblur=()=>{el.textContent=timecode(S.time);};
+}
+/* drag a value in the outliner: the playhead gets a key */
+$("#rows").addEventListener("pointerdown",e=>{
+  const el=e.target.closest('[data-a="value"]'); if(!el) return;
+  const tr=trackById(+el.dataset.t); if(!tr||tr.locked) return;
+  if(tr.kind==="bool"||tr.kind==="enum"){
+    pushUndo(); const n=tr.kind==="bool"?2:tr.options.length, v=(evaluate(tr,S.time)||[0])[0];
+    addKey(tr.id,snapFrame(S.time),[(v+1)%n]); changed(); return;
+  }
+  if(tr.kind==="color") return;
+  e.preventDefault();
+  const start=(evaluate(tr,S.time)||[0,0,0]).slice(), x0=e.clientX, before=snapshot();
+  const comp=tr.kind==="vec3"?clamp(Math.floor((e.clientX-el.getBoundingClientRect().left)/(el.offsetWidth/3)),0,2):0;
+  const hasKey=tr.keys.some(k=>Math.abs(k.t-S.time)<.5/seq.fps);
+  if(!S.autokey&&!hasKey){flash("Turn on Auto-key, or add a key (◆), to change this value here");changed();return;}
+  const scale=tr.max!==undefined?(tr.max-tr.min)/400:.02;
+  const move=ev=>{const v=start.slice();v[comp]+=(ev.clientX-x0)*scale;if(tr.min!==undefined)v[comp]=clamp(v[comp],tr.min,tr.max);addKey(tr.id,snapFrame(S.time),v);changed();};
+  const up=()=>{removeEventListener("pointermove",move);removeEventListener("pointerup",up);if(before!==snapshot()){undoStack.push(before);redoStack.length=0;}};
+  addEventListener("pointermove",move);addEventListener("pointerup",up);
+});
+$("#bank").addEventListener("pointerdown",e=>{
+  const r=e.target.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;
+  const t=bankTiles.find(t=>px>=t.x&&px<=t.x+t.w&&py>=t.y&&py<=t.y+t.h); if(t) punch(t.cam);
+});
+$("#search").addEventListener("input",e=>{S.filter=e.target.value;S.scrollY=0;changed();});
+$("#grip").addEventListener("pointerdown",e=>{
+  const h0=$("#top").offsetHeight,y0=e.clientY;
+  const move=ev=>{$("#top").style.height=clamp(h0+ev.clientY-y0,120,innerHeight-320)+"px";changed();};
+  const up=()=>{removeEventListener("pointermove",move);removeEventListener("pointerup",up);};
+  addEventListener("pointermove",move);addEventListener("pointerup",up);
+});
+
+addEventListener("keydown",e=>{
+  if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  const k=e.key.toLowerCase(), mod=e.ctrlKey||e.metaKey;
+  let used=true;
+  if(k==="escape"){if(menu)closeMenu();else if(S.drag)endDrag(true);else{S.keys.clear();S.sel=null;}}
+  else if(mod&&k==="z") e.shiftKey?redo():undo();
+  else if(mod&&k==="y") redo();
+  else if(mod&&k==="a") {S.keys=new Set(seq.tracks.flatMap(t=>(t.keys||t.events||[]).map(k=>k.id)));S.sel=null;}
+  else if(mod) used=false;
+  else if(k===" ") togglePlay(e.shiftKey?-1:1);
+  else if(k==="arrowleft") seek(snapFrame(S.time)-(e.shiftKey?10:1)/seq.fps);
+  else if(k==="arrowright") seek(snapFrame(S.time)+(e.shiftKey?10:1)/seq.fps);
+  else if(k==="arrowup") nextCut(-1);
+  else if(k==="arrowdown") nextCut(1);
+  else if(k==="home") seek(seq.range[0]);
+  else if(k==="end") seek(seq.range[1]);
+  else if(k==="delete"||k==="backspace") deleteSelection();
+  else if(/^[1-9]$/.test(k)){const c=cameras()[+k-1];if(c!==undefined)punch(c);}
+  else if(k==="v") {S.tool="select";buildBar();}
+  else if(k==="b") {S.tool="blade";buildBar();}
+  else if(k==="h") {S.tool="hand";buildBar();}
+  else if(k==="n") {S.snap=!S.snap;buildBar();}
+  else if(k==="m") addMarker(S.time);
+  else if(k==="s") {pushUndo();if(splitShot(snapFrame(S.time))<0)undoStack.pop();}
+  else if(k==="i") seq.range[0]=Math.min(snapFrame(S.time),seq.range[1]-.1);
+  else if(k==="o") seq.range[1]=Math.max(snapFrame(S.time),seq.range[0]+.1);
+  else if(k==="f") {const r=retimeBounds();r?fit(r.a,r.b):fit();}
+  else if(k==="k") {const tr=S.selTrack&&trackById(S.selTrack);if(tr&&tr.type==="prop")toggleKey(tr);else flash("Select a property track to key it");}
+  else if(k==="c") {const tr=S.selTrack&&trackById(S.selTrack);if(tr&&tr.type==="prop"&&continuous(tr))tr.curves=!tr.curves;else flash("Select a numeric track to open its curve lane");}
+  else used=false;
+  if(used){e.preventDefault();changed();}
+});
+
+/* ───────────────────────── Frame loop ───────────────────────── */
+let dirty=true,last=performance.now();
+function changed(){dirty=true;}
+function frame(now){
+  const dt=Math.min(.1,(now-last)/1000); last=now;
+  if(S.playing){
+    let t=S.time+dt*S.speed*S.dir; const [a,b]=seq.range;
+    if(t>b){if(S.loop)t=a+(t-b);else{t=b;S.playing=false;buildBar();}}
+    if(t<a){if(S.loop)t=b-(a-t);else{t=a;S.playing=false;buildBar();}}
+    S.time=t;
+    if(x(t)>W-40||x(t)<0){S.userView=true;S.scrollT=t-40/S.pps;}
+    dirty=true;
+  }
+  if(flashUntil&&now>flashUntil){flashUntil=0;dirty=true;}
+  if(dirty){
+    dirty=false;
+    const r=cv.getBoundingClientRect(), d=devicePixelRatio||1;
+    W=Math.max(100,r.width); H=Math.max(HEAD+NAV+40,r.height);
+    if(cv.width!==Math.round(W*d)||cv.height!==Math.round(H*d)){cv.width=Math.round(W*d);cv.height=Math.round(H*d);}
+    if(!S.userView){S.pps=clamp((W-60)/seq.dur,8,900);S.scrollT=-24/S.pps;}
+    const list=drawTimeline(); drawMonitors(); updateOutliner(list); updateDetails(); updateStatus();
+  }
+  requestAnimationFrame(frame);
+}
+addEventListener("resize",changed);
+if(innerHeight<700) $("#top").style.height="190px";
+buildBar(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

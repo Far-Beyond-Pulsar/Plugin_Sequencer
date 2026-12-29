@@ -1,0 +1,13 @@
+//! The sequencer editor (`pulsar.sequencer`): the `.sequence` file type and
+//! its timeline. Design: `.agents/SEQUENCER_PLAN.md`.
+
+mod layout;
+pub mod level;
+mod model;
+mod monitor;
+mod panel;
+mod provider;
+
+pub use model::Model;
+pub use panel::SequencerEditor;
+pub use provider::{SequencerProvider, PROVIDER_ID};

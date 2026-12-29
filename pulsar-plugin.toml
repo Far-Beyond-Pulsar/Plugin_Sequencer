@@ -1,0 +1,15 @@
+# The `pulsar.sequencer` plugin's descriptor. A project enables or disables it
+# in its Pulsar.toml (`[plugins]`); disabled, its component, script functions
+# and editor are absent (see crates/core/pulsar_plugins).
+id = "pulsar.sequencer"
+name = "Sequencer"
+description = "Timelines that animate component properties, call component methods and cut between cameras, for cutscenes and ambient animation"
+enabled_by_default = true
+provides = [
+    { id = "pulsar.sequencer.classes", kind = "class", members = ["SequencePlayerComponent"], version = 1 },
+]
+
+# The plugin's root crate (the package in this directory): the one place it
+# registers everything it contributes. A game links it without its `editor`
+# feature; the editor links it with.
+root = "sequencer_plugin"
