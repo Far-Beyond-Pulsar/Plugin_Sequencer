@@ -1,6 +1,6 @@
 //! Where things are on the timeline. Pure, so hit testing is tested.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sequencer_format::{Id, Sequence, Tick, TrackData, TICKS_PER_SECOND};
 
@@ -421,6 +421,87 @@ pub fn hit(sequence: &Sequence, rows: &Rows, view: View, x: f32, y: f32, scroll:
         .map_or(Hit::Row(lane.row), |(id, channel, _)| Hit::Key(id, channel))
 }
 
+/// How far outside the selected keys the retime handles stand.
+pub const HANDLE_GAP: f32 = 10.0;
+
+/// The span of the selected keys shown in the rows, when they are at more than
+/// one time: what the retime handles stand beside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RetimeBox {
+    pub first: Tick,
+    pub last: Tick,
+    /// From the first row's top.
+    pub top: f32,
+    pub bottom: f32,
+}
+
+impl RetimeBox {
+    pub fn of(sequence: &Sequence, lanes: &[Lane], keys: &BTreeSet<Id>) -> Option<Self> {
+        if keys.len() < 2 {
+            return None;
+        }
+        let mut found: Option<Self> = None;
+        for lane in lanes {
+            let Row::Track(track) = lane.row else {
+                continue;
+            };
+            let Some(track) = sequence.track(track).filter(|t| !t.locked) else {
+                continue;
+            };
+            let times: Vec<Tick> = match &track.data {
+                TrackData::Property { keys: all, .. } => all
+                    .iter()
+                    .filter(|k| keys.contains(&k.id))
+                    .map(|k| k.t)
+                    .collect(),
+                TrackData::Events(events) => events
+                    .iter()
+                    .filter(|e| keys.contains(&e.id))
+                    .map(|e| e.t)
+                    .collect(),
+            };
+            let (Some(&first), Some(&last)) = (times.first(), times.last()) else {
+                continue;
+            };
+            let here = Self {
+                first,
+                last,
+                top: lane.top,
+                bottom: lane.top + lane.height,
+            };
+            found = Some(found.map_or(here, |b| Self {
+                first: b.first.min(first),
+                last: b.last.max(last),
+                top: b.top,
+                bottom: here.bottom,
+            }));
+        }
+        found.filter(|b| b.first < b.last)
+    }
+
+    /// Where the left and right handles are.
+    pub fn handles(&self, view: View) -> (f32, f32) {
+        (
+            view.x(self.first) - HANDLE_GAP,
+            view.x(self.last) + HANDLE_GAP,
+        )
+    }
+
+    /// The handle at `(x, y)` in the lanes: `Some(true)` the left one.
+    pub fn hit(&self, view: View, x: f32, y: f32, scroll: f32) -> Option<bool> {
+        let y = y - HEAD_HEIGHT + scroll;
+        if y < self.top.max(scroll) || y >= self.bottom {
+            return None;
+        }
+        let (left, right) = self.handles(view);
+        if (x - left).abs() <= 4.0 {
+            Some(true)
+        } else {
+            ((x - right).abs() <= 4.0).then_some(false)
+        }
+    }
+}
+
 /// The keys inside a box dragged over the rows, `y` measured as in [`hit`].
 pub fn keys_in(
     sequence: &Sequence,
@@ -501,6 +582,37 @@ mod tests {
         let before = view.tick(300.0);
         view.zoom(2.0, 300.0);
         assert!((view.tick(300.0) - before).abs() <= 1);
+    }
+
+    #[test]
+    fn retime_handles_stand_beside_several_keys() {
+        let mut seq = Sequence::new("t");
+        let a = seq.add_binding("A", Target::Object("a".into()));
+        let track = seq.add_track(
+            a,
+            TrackData::Property {
+                component: "Transform".into(),
+                property: "position".into(),
+                keys: Vec::new(),
+            },
+        );
+        let keys: BTreeSet<Id> = [1, 3]
+            .map(|s| {
+                seq.set_key(track, s * TICKS_PER_SECOND, Value::Number(0.0))
+                    .unwrap()
+            })
+            .into();
+        let lanes = lanes(&seq, &Rows::default());
+        let one: BTreeSet<Id> = keys.iter().take(1).copied().collect();
+        assert_eq!(RetimeBox::of(&seq, &lanes, &one), None);
+        let found = RetimeBox::of(&seq, &lanes, &keys).unwrap();
+        assert_eq!((found.top, found.bottom), (ROW_HEIGHT, 2.0 * ROW_HEIGHT));
+        let view = View::fit(seq.duration, 800.0);
+        let (left, right) = found.handles(view);
+        let y = HEAD_HEIGHT + 1.5 * ROW_HEIGHT;
+        assert_eq!(found.hit(view, left, y, 0.0), Some(true));
+        assert_eq!(found.hit(view, right, y, 0.0), Some(false));
+        assert_eq!(found.hit(view, view.x(found.first), y, 0.0), None);
     }
 
     #[test]

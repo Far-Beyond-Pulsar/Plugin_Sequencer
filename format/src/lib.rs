@@ -12,6 +12,7 @@ mod folders;
 mod migrate;
 mod nest;
 mod pose;
+mod retime;
 mod value;
 
 use serde::{Deserialize, Serialize};
@@ -321,8 +322,7 @@ impl Sequence {
     }
 
     pub fn snap(&self, t: Tick) -> Tick {
-        let frame = self.ticks_per_frame();
-        (t + frame / 2).div_euclid(frame) * frame
+        nearest_frame(t, self.ticks_per_frame())
     }
 
     /// `HH:MM:SS:FF`.
@@ -349,6 +349,11 @@ impl Sequence {
     pub fn shot_end(&self, index: usize) -> Tick {
         self.shots.get(index + 1).map_or(self.duration, |s| s.start)
     }
+}
+
+/// `t` on the grid of frames `frame` ticks long.
+fn nearest_frame(t: Tick, frame: Tick) -> Tick {
+    (t + frame / 2).div_euclid(frame) * frame
 }
 
 pub fn seconds_to_ticks(seconds: f64) -> Tick {

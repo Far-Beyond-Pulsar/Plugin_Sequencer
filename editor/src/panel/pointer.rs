@@ -7,7 +7,7 @@ use sequencer_format::{Id, Sequence, Tick};
 use ui::PixelsExt as _;
 
 use super::{Drag, SequencerEditor};
-use crate::layout::{self, Hit, View, HEAD_HEIGHT, NAV_HEIGHT};
+use crate::layout::{self, Hit, RetimeBox, View, HEAD_HEIGHT, NAV_HEIGHT};
 use crate::selection::{key_ids, Kind, Selection};
 
 impl SequencerEditor {
@@ -66,6 +66,26 @@ impl SequencerEditor {
         let view = self.view();
         let t = view.tick(x);
         let extend = event.modifiers.shift;
+        if let Some((found, left)) = self
+            .retime_box()
+            .and_then(|found| found.hit(view, x, y, self.scroll).map(|left| (found, left)))
+        {
+            let (anchor, edge) = if left {
+                (found.last, found.first)
+            } else {
+                (found.first, found.last)
+            };
+            self.model.begin();
+            self.drag = Some(Drag::Retime {
+                anchor,
+                edge,
+                grabbed: t,
+                ids: self.model.selection.keys.clone(),
+                before: self.model.sequence.clone(),
+            });
+            cx.notify();
+            return;
+        }
         match layout::hit(&self.model.sequence, &self.rows, view, x, y, self.scroll) {
             Hit::Ruler | Hit::CutLane => {
                 self.model.playing = false;
@@ -111,6 +131,16 @@ impl SequencerEditor {
             }
         }
         cx.notify();
+    }
+
+    /// What the retime handles stand beside.
+    pub(super) fn retime_box(&self) -> Option<RetimeBox> {
+        let keys = &self.model.selection.keys;
+        if keys.len() < 2 {
+            return None;
+        }
+        let lanes = layout::lanes(&self.model.sequence, &self.rows);
+        RetimeBox::of(&self.model.sequence, &lanes, keys)
     }
 
     pub(super) fn grab_keys(
@@ -201,6 +231,21 @@ impl SequencerEditor {
                 }
                 if moved != *model.sequence {
                     Arc::make_mut(&mut model.selection).keys = keys;
+                    model.sequence = Arc::new(moved);
+                    model.changed();
+                }
+            }
+            Some(Drag::Retime {
+                anchor,
+                edge,
+                grabbed,
+                ids,
+                before,
+            }) => {
+                let mut moved = Sequence::clone(before);
+                let to = *edge + (t - *grabbed);
+                moved.retime_keys(ids, *anchor, *edge, to, model.snap);
+                if moved != *model.sequence {
                     model.sequence = Arc::new(moved);
                     model.changed();
                 }

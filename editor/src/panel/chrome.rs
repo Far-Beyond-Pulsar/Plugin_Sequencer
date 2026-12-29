@@ -722,6 +722,7 @@ impl SequencerEditor {
                     "1-9  cut to camera",
                     "↑ ↓  previous / next cut",
                     "Ctrl+C X V  copy, cut, paste",
+                    "Drag a bar beside keys to retime",
                     "Ctrl+G  new folder    F2  rename",
                     "Ctrl+D  duplicate, Alt-drag copies",
                     "S  split cut    M  marker",

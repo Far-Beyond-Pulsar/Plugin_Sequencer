@@ -15,7 +15,7 @@ use ui_gpu_canvas::DrawList;
 
 use super::{binding_color, Drag, SequencerEditor};
 use crate::layout::{
-    self, Lane, Row, View, CUTS_HEIGHT, HEAD_HEIGHT, KEY_REACH, NAV_HEIGHT, ROW_HEIGHT,
+    self, Lane, RetimeBox, Row, View, CUTS_HEIGHT, HEAD_HEIGHT, KEY_REACH, NAV_HEIGHT, ROW_HEIGHT,
     RULER_HEIGHT, STRIP_HEIGHT,
 };
 use crate::selection::Selection;
@@ -142,6 +142,7 @@ pub(super) struct Scene {
     /// Filmstrip cells: left, right clip, and the still drawn there.
     stills: Vec<(f32, f32, f32, Option<Arc<RenderImage>>, Hsla)>,
     selection_box: Option<((f32, f32), (f32, f32))>,
+    retime: Option<RetimeBox>,
 }
 
 #[derive(Clone, Copy)]
@@ -401,6 +402,40 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w, h): (f32, f
     }
 }
 
+/// A handle on each side of the selected keys.
+fn paint_retime(list: &mut DrawList, s: &Scene, c: Colors, b: RetimeBox, (ox, oy): (f32, f32)) {
+    let top = oy + HEAD_HEIGHT - s.scroll + b.top;
+    let height = b.bottom - b.top;
+    let (left, right) = b.handles(s.view);
+    for x in [left, right] {
+        rounded(
+            list,
+            ox + x - 2.5,
+            top + 2.0,
+            5.0,
+            height - 4.0,
+            2.0,
+            c.warning,
+        );
+    }
+    rect(
+        list,
+        ox + left,
+        top + 1.0,
+        right - left,
+        1.0,
+        c.warning.opacity(0.7),
+    );
+    rect(
+        list,
+        ox + left,
+        top + height - 2.0,
+        right - left,
+        1.0,
+        c.warning.opacity(0.7),
+    );
+}
+
 /// The whole sequence, with the part in view marked.
 fn paint_overview(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w, h): (f32, f32, f32, f32)) {
     let top = oy + h - NAV_HEIGHT;
@@ -461,6 +496,9 @@ fn paint(list: &mut DrawList, s: &Scene, bounds: Bounds<Pixels>) {
     paint_cuts(list, s, c, (ox, oy, w));
     list.clip(area(ox, oy + HEAD_HEIGHT, w, body - HEAD_HEIGHT), |list| {
         paint_rows(list, s, c, (ox, oy, w, body - HEAD_HEIGHT));
+        if let Some(retime) = s.retime {
+            paint_retime(list, s, c, retime, (ox, oy));
+        }
     });
 
     // Outside the sequence.
@@ -677,6 +715,7 @@ impl SequencerEditor {
             scroll: self.scroll,
             ticks,
             stills,
+            retime: self.retime_box(),
             selection_box: match &self.drag {
                 Some(Drag::Box { from, to, .. }) => Some((*from, *to)),
                 _ => None,

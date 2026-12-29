@@ -81,6 +81,16 @@ enum Drag {
     Cut {
         index: usize,
     },
+    /// A handle beside the selected keys, scaling their times.
+    Retime {
+        /// The time kept, and the one under the handle.
+        anchor: Tick,
+        edge: Tick,
+        /// Where the pointer took hold.
+        grabbed: Tick,
+        ids: BTreeSet<Id>,
+        before: Arc<Sequence>,
+    },
     Box {
         from: (f32, f32),
         to: (f32, f32),
