@@ -79,7 +79,11 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
         p.add(plugin_manager::PluginEditorProvider {
             origin: p.origin(),
             id: sequencer_editor::PROVIDER_ID,
-            create: sequencer_editor::SequencerProvider::create,
+            create: || {
+                std::sync::Arc::new(sequencer_editor::SequencerProvider {
+                    origin: pulsar_plugins::origin!(),
+                })
+            },
         });
         for tool in sequencer_editor::mcp_tools(p.origin()) {
             p.add(tool);

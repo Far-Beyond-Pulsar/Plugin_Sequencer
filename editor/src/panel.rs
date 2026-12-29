@@ -211,7 +211,7 @@ fn task(title: &str) -> TaskDescription {
 }
 
 impl SequencerEditor {
-    pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(path: PathBuf, origin: &'static str, cx: &mut Context<Self>) -> Self {
         keys::bind_default_keys(cx);
         let read = path.clone();
         let load = cx.in_task(
@@ -262,7 +262,7 @@ impl SequencerEditor {
             render: Default::default(),
             curves: Default::default(),
             rows: Rows::default(),
-            monitors: Monitors::default(),
+            monitors: Monitors::new(origin),
             workspace: None,
             shown: HashSet::new(),
             split: ResizableState::new(cx),

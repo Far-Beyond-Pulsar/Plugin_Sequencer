@@ -26,7 +26,6 @@ helio-pass-reference = { workspace = true }
 # The `sequencer_*` MCP tools.
 pulsar_mcp = { workspace = true }
 ui_helio_viewport = { workspace = true }
-pulsar_plugins = { workspace = true }
 wgpu = { workspace = true }
 image = { workspace = true }
 smallvec = { workspace = true }
