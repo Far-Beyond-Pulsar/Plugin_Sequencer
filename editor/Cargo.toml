@@ -25,6 +25,8 @@ engine_fs = { workspace = true }
 engine_state = { workspace = true }
 ui_core = { workspace = true }
 ui_keybindings = { workspace = true }
+pulsar_install_layout = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 ui_gpu_canvas = { workspace = true }
 pulsar_reflection = { workspace = true }
 pulsar_scenedb = { workspace = true }

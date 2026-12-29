@@ -6,13 +6,12 @@ use gpui::*;
 use sequencer_format::{Id, Interp, Sequence, TrackData};
 use ui::button::{Button, ButtonVariants as _};
 use ui::popup_menu::PopupMenuExt as _;
+use ui::PixelsExt as _;
 use ui::{h_flex, v_flex, ActiveTheme, Disableable as _, IconName, Selectable as _, Sizable as _};
 
-use super::{binding_color, SequencerEditor, SECOND};
+use super::{binding_color, dock, SequencerEditor, SECOND};
 use crate::level;
 
-const MONITOR_HEIGHT: f32 = 250.0;
-const PROGRAM_HEIGHT: f32 = 200.0;
 const TILE_WIDTH: f32 = 148.0;
 
 type Flag = (&'static str, bool, fn(&mut Sequence));
@@ -126,6 +125,37 @@ impl SequencerEditor {
                         })),
                 ),
         )
+    }
+
+    /// Which panels to show.
+    fn view_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        Button::new("seq-view")
+            .icon(IconName::MediaVideo)
+            .label("View")
+            .tooltip("Show a closed panel, or put the layout back")
+            .ghost()
+            .small()
+            .dropdown_caret(true)
+            .popup_menu(move |mut menu, _, _| {
+                for kind in dock::Kind::ALL {
+                    let entity = entity.clone();
+                    menu =
+                        menu.menu_handler(format!("Show {}", kind.title()), move |window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.show_panel(kind, window, cx);
+                                cx.notify();
+                            });
+                        });
+                }
+                let entity = entity.clone();
+                menu.menu_handler("Reset layout", move |_, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.reset_layout(cx);
+                        cx.notify();
+                    });
+                })
+            })
     }
 
     pub(super) fn toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -362,17 +392,7 @@ impl SequencerEditor {
                 .selected(self.model.looking),
             )
             .child(playback)
-            .child(
-                self.command(
-                    Button::new("seq-monitors")
-                        .icon(IconName::MediaVideo)
-                        .label("Monitors"),
-                    "Show the program monitor and camera bank",
-                    cx,
-                    |t, _| t.toggle_monitors(),
-                )
-                .selected(self.show_monitors),
-            )
+            .child(self.view_menu(cx))
             .child(
                 Button::new("seq-object")
                     .icon(IconName::Plus)
@@ -394,7 +414,7 @@ impl SequencerEditor {
             ))
     }
 
-    pub(super) fn monitor_area(
+    pub(super) fn program_monitor(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -433,33 +453,62 @@ impl SequencerEditor {
                 .into_any_element(),
         };
         let timecode = self.model.sequence.timecode(self.model.time);
-        let program = v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .border_r_1()
-            .border_color(theme.border)
-            .child(heading("Program", live_name, cx))
+        // The largest 16:9 picture that fits the panel.
+        let room = self.program_room.get();
+        let width = room.width.as_f32().min(room.height.as_f32() * 16.0 / 9.0);
+        let measured = self.program_room.clone();
+        let entity = cx.entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                if measured.replace(bounds.size) != bounds.size {
+                    entity.update(cx, |_, cx| cx.notify());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        v_flex()
+            .size_full()
+            .child(heading("On air", live_name, cx))
             .child(
-                div().flex_1().flex().items_center().justify_center().child(
-                    div()
-                        .relative()
-                        .h(px(PROGRAM_HEIGHT))
-                        .w(px(PROGRAM_HEIGHT * 16.0 / 9.0))
-                        .bg(black())
-                        .child(picture)
-                        .child(
-                            div()
-                                .absolute()
-                                .right(px(8.))
-                                .bottom(px(4.))
-                                .text_xs()
-                                .text_color(white())
-                                .child(timecode),
-                        ),
-                ),
-            );
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .child(measure)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_shrink_0()
+                            .w(px(width))
+                            .h(px(width * 9.0 / 16.0))
+                            .bg(black())
+                            .child(picture)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(px(8.))
+                                    .bottom(px(4.))
+                                    .text_xs()
+                                    .text_color(white())
+                                    .child(timecode),
+                            ),
+                    ),
+            )
+    }
 
+    pub(super) fn camera_bank(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let live = self.program_camera();
         // The camera on air shows the monitor's own surface, so it moves
         // with it and costs no drawing.
         let refresh = super::refresh_millihertz(window, cx);
@@ -468,6 +517,10 @@ impl SequencerEditor {
             .scene()
             .as_ref()
             .and_then(|scene| self.monitors.program(scene, window, refresh));
+        // The program panel may be closed: the tile needs the frames too.
+        if let Some((_, frames)) = &on_monitor {
+            self.present_frames(frames.clone(), window, cx);
+        }
         let cameras = self.camera_bindings();
         let mut tiles = h_flex().flex_wrap().gap_2().p_2().content_start();
         for (index, camera) in cameras.iter().copied().enumerate() {
@@ -529,12 +582,8 @@ impl SequencerEditor {
                     ),
             );
         }
-        let bank = v_flex()
-            .w(px(2.0 * TILE_WIDTH + 30.0))
-            .flex_shrink_0()
-            .h_full()
-            .border_r_1()
-            .border_color(theme.border)
+        v_flex()
+            .size_full()
             .child(heading("Cameras", "click or press 1-9 to cut".into(), cx))
             .child(
                 div()
@@ -549,21 +598,11 @@ impl SequencerEditor {
                             .text_color(theme.muted_foreground)
                             .child("No cameras in the sequence yet")
                     }),
-            );
-
-        h_flex()
-            .w_full()
-            .h(px(MONITOR_HEIGHT))
-            .flex_shrink_0()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(program)
-            .child(bank)
-            .child(self.details(cx))
+            )
     }
 
     /// What is selected, and what can be done with it.
-    fn details(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn details(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let sequence = &self.model.sequence;
         let selected = self.model.selection.clone();
@@ -689,12 +728,7 @@ impl SequencerEditor {
             );
         }
 
-        v_flex()
-            .w(px(270.))
-            .flex_shrink_0()
-            .h_full()
-            .child(heading("Details", String::new(), cx))
-            .child(body)
+        v_flex().size_full().child(body)
     }
 
     pub(super) fn status_bar(&self, cx: &App) -> impl IntoElement {

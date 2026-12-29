@@ -53,10 +53,9 @@ impl SequencerEditor {
     pub(super) fn mouse_down(
         &mut self,
         event: &MouseDownEvent,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle, cx);
         let (x, y) = self.local(event.position);
         if y >= self.lane_height() - NAV_HEIGHT {
             self.pan_overview(x);

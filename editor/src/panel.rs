@@ -7,6 +7,7 @@
 mod cameras;
 mod chrome;
 mod commands;
+mod dock;
 mod document;
 mod keys;
 mod objects;
@@ -16,7 +17,7 @@ mod side;
 mod timeline;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -28,12 +29,14 @@ use gpui::*;
 use sequencer_format::{Id, Sequence, Tick, Value, TICKS_PER_SECOND};
 use ui::dock::{Panel, PanelEvent};
 use ui::input::InputState;
-use ui::{h_flex, v_flex, ActiveTheme};
+use ui::resizable::ResizableState;
+use ui::workspace::Workspace;
+use ui::{v_flex, ActiveTheme};
 use ui_common::in_task::InTask as _;
 use ui_common::AssetPicker;
 use ui_gpu_canvas::GpuCanvas;
 
-use crate::layout::{Rows, View};
+use crate::layout::{Rows, View, LABEL_WIDTH};
 use crate::model::{self, Model, Nested};
 use crate::monitor::Monitors;
 use crate::selection::Selection;
@@ -89,7 +92,18 @@ pub struct SequencerEditor {
     drag: Option<Drag>,
     rows: Rows,
     monitors: Monitors,
-    show_monitors: bool,
+    /// The dock the panels are in, made on the first render.
+    workspace: Option<Entity<Workspace>>,
+    /// The panels on screen.
+    shown: HashSet<dock::Kind>,
+    /// The handle between the track list and the lanes.
+    split: Entity<ResizableState>,
+    track_list_width: f32,
+    /// Watch the dock and the handle, to save the layout.
+    layout_events: Vec<Subscription>,
+    layout_save: Option<Task<()>>,
+    /// The room the program monitor's picture has.
+    program_room: Rc<Cell<Size<Pixels>>>,
     /// Whether monitor frames are being presented (`present_frames`).
     presenting: bool,
     /// When the panel was last laid out, and the camera on air then.
@@ -178,7 +192,13 @@ impl SequencerEditor {
             drag: None,
             rows: Rows::default(),
             monitors: Monitors::default(),
-            show_monitors: true,
+            workspace: None,
+            shown: HashSet::new(),
+            split: ResizableState::new(cx),
+            track_list_width: LABEL_WIDTH,
+            layout_events: Vec::new(),
+            layout_save: None,
+            program_room: Rc::default(),
             presenting: false,
             ui_drawn: (Instant::now(), None),
             cameras: HashMap::new(),
@@ -258,10 +278,11 @@ impl Render for SequencerEditor {
         }
         self.monitors.free_retired(window);
         // A rendering panel is a shown one, whether or not the dock said so.
-        self.monitors.set_visible(true);
-        let monitors = self
-            .show_monitors
-            .then(|| self.monitor_area(window, cx).into_any_element());
+        self.monitors.set_visible(self.monitors_shown());
+        if self.workspace.is_none() {
+            self.build_workspace(window, cx);
+        }
+        let workspace = self.workspace.clone();
         Self::commands(v_flex(), cx)
             .size_full()
             .bg(cx.theme().background)
@@ -269,15 +290,7 @@ impl Render for SequencerEditor {
             .key_context(keys::CONTEXT)
             .child(self.toolbar(cx))
             .children(self.level_notice(cx))
-            .children(monitors)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(self.side(window, cx))
-                    .child(self.lanes(window, cx)),
-            )
+            .child(div().flex_1().min_h_0().w_full().children(workspace))
             .child(self.status_bar(cx))
             .relative()
             .children(self.object_dropdown(cx))

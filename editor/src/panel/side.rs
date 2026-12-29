@@ -10,7 +10,7 @@ use ui::PixelsExt as _;
 use ui::{h_flex, v_flex, ActiveTheme, IconName, Selectable as _, Sizable as _};
 
 use super::{binding_color, Drag, SequencerEditor};
-use crate::layout::{self, Row, CUTS_HEIGHT, LABEL_WIDTH, NAV_HEIGHT, RULER_HEIGHT, STRIP_HEIGHT};
+use crate::layout::{self, Row, CUTS_HEIGHT, NAV_HEIGHT, RULER_HEIGHT, STRIP_HEIGHT};
 use crate::level;
 use crate::selection::Kind;
 
@@ -30,8 +30,7 @@ impl SequencerEditor {
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     let extend = event.modifiers.shift;
                     this.model.select(|s| s.click(kind, &[target], extend));
                     cx.notify();
@@ -348,9 +347,7 @@ impl SequencerEditor {
                 this.scroll_rows(-delta.y.as_f32());
                 cx.notify();
             }))
-            .w(px(LABEL_WIDTH))
-            .h_full()
-            .flex_shrink_0()
+            .size_full()
             .border_r_1()
             .border_color(theme.border)
             .child(

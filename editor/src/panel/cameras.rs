@@ -71,7 +71,7 @@ impl SequencerEditor {
     pub(super) fn tick_monitors(&mut self, cx: &mut Context<Self>) {
         // Playback aims the program monitor itself, each frame, and takes no
         // stills: the renderer's time goes to the monitor.
-        if !self.show_monitors || self.model.loading {
+        if !self.monitors_shown() || self.model.loading {
             return;
         }
         // Also while playing: a level opened then would otherwise leave the
@@ -141,15 +141,6 @@ impl SequencerEditor {
             .and_then(|object| level::camera_pose(&scene.read().world, object));
         if let Some(pose) = pose {
             self.monitors.point_program(pose, self.model.version());
-        }
-    }
-
-    pub(super) fn toggle_monitors(&mut self) {
-        self.show_monitors ^= true;
-        if !self.show_monitors {
-            // Off and on again redraws every picture.
-            self.monitors.forget();
-            self.monitors.close();
         }
     }
 }
