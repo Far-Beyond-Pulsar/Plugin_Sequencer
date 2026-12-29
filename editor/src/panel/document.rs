@@ -18,10 +18,12 @@ impl SequencerEditor {
             return;
         }
         let sequence = self.model.sequence.clone();
+        self.reading_nested = true;
         self._reload = Some(cx.in_task(
             task("Read sub-sequences"),
             move |_| model::read_nested(&sequence, sequencer_runtime::session::read),
             |editor: &mut Self, nested, cx| {
+                editor.reading_nested = false;
                 editor.model.set_nested(nested);
                 cx.notify();
             },

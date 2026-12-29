@@ -53,7 +53,7 @@ impl SequencerEditor {
     pub(super) fn mouse_down(
         &mut self,
         event: &MouseDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (x, y) = self.local(event.position);
@@ -83,6 +83,10 @@ impl SequencerEditor {
                 ids: self.model.selection.keys.clone(),
                 before: self.model.sequence.clone(),
             });
+            cx.notify();
+            return;
+        }
+        if y >= HEAD_HEIGHT && self.grab_sub(event, window, cx) {
             cx.notify();
             return;
         }
@@ -195,6 +199,11 @@ impl SequencerEditor {
             cx.notify();
             return;
         }
+        if matches!(self.drag, Some(Drag::Sub { .. })) {
+            self.drag_sub(t);
+            cx.notify();
+            return;
+        }
         let model = &mut self.model;
         match &mut self.drag {
             Some(Drag::Scrub) => model.seek(t),
@@ -297,7 +306,7 @@ impl SequencerEditor {
                 Arc::make_mut(&mut model.sequence).set_key(track, t, value);
                 model.changed();
             }
-            Some(Drag::Overview | Drag::Rows { .. }) | None => {}
+            Some(Drag::Overview | Drag::Sub { .. } | Drag::Rows { .. }) | None => {}
         }
         cx.notify();
     }

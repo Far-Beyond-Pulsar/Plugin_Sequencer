@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Id, Sequence, Shot, SubSequence, TrackData};
+use crate::{Id, Sequence, Shot, SubSequence, Tick, TrackData};
 
 /// How deep sub-sequences may nest, which also ends a cycle.
 pub const MAX_DEPTH: usize = 8;
@@ -47,10 +47,16 @@ impl Sequence {
         for inner in &nested {
             child.include(inner, load, depth + 1, problems);
         }
-        let (from, to) = (sub.start, (sub.start + child.duration).min(self.duration));
+        let from = sub.start;
+        let to = (sub.start + sub.length(child.duration)).min(self.duration);
         if from >= to {
             return;
         }
+        let rate = sub.rate();
+        let offset = sub.offset.max(0);
+        // The part of the file that plays, and where its times land.
+        let end = offset + ((to - from) as f64 * rate).round() as Tick;
+        let map = |c: Tick| from + ((c - offset) as f64 / rate).round() as Tick;
         // Bindings with one name and target are one binding.
         let mut ids: BTreeMap<Id, Id> = BTreeMap::new();
         for binding in &child.bindings {
@@ -67,60 +73,70 @@ impl Sequence {
             let Some(&binding) = ids.get(&track.binding) else {
                 continue;
             };
+            let (lo, hi) = track.window.unwrap_or((0, child.duration));
+            let (lo, hi) = (lo.max(offset), hi.min(end));
+            if lo > hi {
+                continue;
+            }
             let mut track = track.clone();
             track.id = self.alloc_id();
             track.binding = binding;
             // Folders are the child's own.
             track.folder = None;
-            let (lo, hi) = track.window.unwrap_or((0, child.duration));
-            track.window = Some(((lo + from).min(to), (hi + from).min(to)));
+            track.window = Some((map(lo).clamp(from, to), map(hi).clamp(from, to)));
             match &mut track.data {
                 TrackData::Property { keys, .. } => {
+                    // Every key stays: those outside still shape the curve.
                     for key in keys {
                         key.id = self.alloc_id();
-                        key.t += from;
+                        key.t = map(key.t);
                     }
                 }
                 TrackData::Events(events) => {
-                    events.retain(|e| e.t + from <= to);
+                    events.retain(|e| e.t >= lo && e.t <= hi);
                     for event in events {
                         event.id = self.alloc_id();
-                        event.t += from;
+                        event.t = map(event.t);
                     }
                 }
             }
             self.tracks.push(track);
         }
-        self.include_shots(&child.shots, &ids, from, to);
+        let shots: Vec<Shot> = child
+            .shots
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| s.start < end && child.shot_end(*i) > offset)
+            .map(|(_, s)| Shot {
+                id: s.id,
+                start: map(s.start.max(offset)),
+                camera: s.camera,
+            })
+            .collect();
+        self.include_shots(&shots, &ids, from, to);
         for marker in &child.markers {
-            if marker.t + from <= to {
-                self.add_marker(marker.t + from, marker.name.clone());
+            if marker.t >= offset && marker.t <= end {
+                self.add_marker(map(marker.t), marker.name.clone());
             }
         }
     }
 
-    /// The child's cuts over `[from, to)`; this sequence's camera resumes
-    /// after.
-    fn include_shots(
-        &mut self,
-        shots: &[Shot],
-        ids: &BTreeMap<Id, Id>,
-        from: crate::Tick,
-        to: crate::Tick,
-    ) {
+    /// The child's cuts, already in this sequence's time, over `[from, to)`;
+    /// this sequence's camera resumes after.
+    fn include_shots(&mut self, shots: &[Shot], ids: &BTreeMap<Id, Id>, from: Tick, to: Tick) {
         if shots.is_empty() {
             return;
         }
         let resume = self.shot_at(to).map(|s| s.camera);
         self.shots.retain(|s| s.start < from || s.start >= to);
         let mut added: Vec<Shot> = Vec::new();
-        for shot in shots.iter().filter(|s| s.start + from < to) {
+        for shot in shots.iter().filter(|s| s.start < to) {
             let Some(&camera) = ids.get(&shot.camera) else {
                 continue;
             };
             added.push(Shot {
                 id: self.alloc_id(),
-                start: shot.start + from,
+                start: shot.start,
                 camera,
             });
         }

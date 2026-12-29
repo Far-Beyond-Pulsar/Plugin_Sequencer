@@ -10,7 +10,7 @@ pub enum Kind {
     Key,
     Track,
     Binding,
-    /// Spans on the timeline: camera cuts.
+    /// Spans on the timeline: camera cuts and sub-sequences.
     Section,
     Folder,
 }
@@ -123,8 +123,9 @@ impl Selection {
         }
         self.tracks.retain(|id| sequence.track(*id).is_some());
         self.bindings.retain(|id| sequence.binding(*id).is_some());
-        self.sections
-            .retain(|id| sequence.shots.iter().any(|s| s.id == *id));
+        self.sections.retain(|id| {
+            sequence.shots.iter().any(|s| s.id == *id) || sequence.subsequence(*id).is_some()
+        });
         self.folders.retain(|id| sequence.folder(*id).is_some());
     }
 

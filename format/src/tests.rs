@@ -149,11 +149,9 @@ fn sub_sequences_flatten_at_their_offset_and_cycles_end() {
     let (mut parent, _) = with_track();
     let cam = parent.add_binding("Main", Target::Object("main".into()));
     parent.punch_camera(0, cam);
-    parent.subsequences.push(SubSequence {
-        id: 100,
-        path: "child".into(),
-        start: 2 * S,
-    });
+    parent
+        .subsequences
+        .push(SubSequence::new(100, "child", 2 * S));
     let mut load = |path: &str| {
         let (mut child, track) = with_track();
         child.duration = 3 * S;
@@ -161,11 +159,7 @@ fn sub_sequences_flatten_at_their_offset_and_cycles_end() {
         let close = child.add_binding("Close", Target::Object("close".into()));
         child.punch_camera(0, close);
         if path == "loop" {
-            child.subsequences.push(SubSequence {
-                id: 101,
-                path: "loop".into(),
-                start: 0,
-            });
+            child.subsequences.push(SubSequence::new(101, "loop", 0));
         }
         Ok(child)
     };
@@ -279,11 +273,9 @@ fn a_preview_gives_back_its_own_poses_and_keeps_what_others_wrote() {
 #[test]
 fn a_sub_sequence_that_ended_holds_what_it_wrote_last() {
     let mut parent = Sequence::new("parent");
-    parent.subsequences.push(SubSequence {
-        id: 100,
-        path: "child".into(),
-        start: 2 * S,
-    });
+    parent
+        .subsequences
+        .push(SubSequence::new(100, "child", 2 * S));
     let (flat, problems) = parent.flatten(&mut |_| {
         let (mut child, track) = with_track();
         child.duration = 2 * S;
@@ -348,4 +340,61 @@ fn removing_a_binding_takes_its_tracks_and_cuts_unless_a_track_is_locked() {
     assert_eq!(cuts, [(0, door)]);
     seq.remove_bindings(&ids(door));
     assert!(seq.tracks.is_empty() && seq.shots.is_empty());
+}
+
+#[test]
+fn flattening_honours_offset_length_and_rate() {
+    let mut child = Sequence::new("child");
+    child.duration = 8 * S;
+    let a = child.add_binding("Door", Target::Object("door".into()));
+    let b = child.add_binding("Lamp", Target::Object("lamp".into()));
+    let track = child.add_track(
+        a,
+        TrackData::Property {
+            component: "Transform".into(),
+            property: "position".into(),
+            keys: Vec::new(),
+        },
+    );
+    for second in [0, 4, 8] {
+        child.set_key(track, second * S, Value::Number(second as f64));
+    }
+    for second in [1, 3, 7] {
+        child.add_marker(second * S, second.to_string());
+    }
+    child.punch_camera(0, a);
+    child.punch_camera(4 * S, b);
+
+    let mut parent = Sequence::new("parent");
+    let id = parent.add_subsequence("child", 2 * S);
+    // Seconds 2 to 6 of the file, twice as fast: two seconds here.
+    let sub = &mut parent.subsequences[0];
+    (sub.offset, sub.rate, sub.length) = (2 * S, 2.0, Some(2 * S));
+    assert_eq!(sub.id, id);
+    let (flat, problems) = parent.flatten(&mut |_| Ok(child.clone()));
+    assert!(problems.is_empty());
+    let nested = &flat.tracks[0];
+    assert_eq!(nested.window, Some((2 * S, 4 * S)));
+    // Times 2 s and 6 s of the file show at the edges.
+    let at = |t| match &nested.data {
+        TrackData::Property { keys, .. } => evaluate(keys, t).unwrap(),
+        TrackData::Events(_) => panic!("a property track"),
+    };
+    let file = |t| match &child.tracks[0].data {
+        TrackData::Property { keys, .. } => evaluate(keys, t).unwrap(),
+        TrackData::Events(_) => panic!("a property track"),
+    };
+    assert_eq!(at(2 * S), file(2 * S));
+    assert_eq!(at(3 * S), file(4 * S));
+    assert_eq!(at(4 * S), file(6 * S));
+    let markers: Vec<_> = flat
+        .markers
+        .iter()
+        .map(|m| (m.t, m.name.as_str()))
+        .collect();
+    assert_eq!(markers, [(2 * S + S / 2, "3")]);
+    let door = flat.bindings.iter().find(|b| b.name == "Door").unwrap().id;
+    let lamp = flat.bindings.iter().find(|b| b.name == "Lamp").unwrap().id;
+    let cuts: Vec<_> = flat.shots.iter().map(|s| (s.start, s.camera)).collect();
+    assert_eq!(cuts, [(2 * S, door), (3 * S, lamp)]);
 }

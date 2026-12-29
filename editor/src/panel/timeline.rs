@@ -15,8 +15,8 @@ use ui_gpu_canvas::DrawList;
 
 use super::{binding_color, Drag, SequencerEditor};
 use crate::layout::{
-    self, Lane, RetimeBox, Row, View, CUTS_HEIGHT, HEAD_HEIGHT, KEY_REACH, NAV_HEIGHT, ROW_HEIGHT,
-    RULER_HEIGHT, STRIP_HEIGHT,
+    self, Lane, RetimeBox, Row, SubClip, View, CUTS_HEIGHT, HEAD_HEIGHT, KEY_REACH, NAV_HEIGHT,
+    ROW_HEIGHT, RULER_HEIGHT, STRIP_HEIGHT,
 };
 use crate::selection::Selection;
 
@@ -143,6 +143,7 @@ pub(super) struct Scene {
     stills: Vec<(f32, f32, f32, Option<Arc<RenderImage>>, Hsla)>,
     selection_box: Option<((f32, f32), (f32, f32))>,
     retime: Option<RetimeBox>,
+    subs: Vec<SubClip>,
 }
 
 #[derive(Clone, Copy)]
@@ -288,6 +289,11 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w, h): (f32, f
             c.border.opacity(0.6),
         );
         match lane.row {
+            Row::Sub(id) => {
+                if let Some(clip) = s.subs.iter().find(|clip| clip.id == id) {
+                    paint_sub(list, s, c, clip, (ox, top, lane.height));
+                }
+            }
             Row::Folder(id) => {
                 let Some(folder) = s.sequence.folder(id) else {
                     continue;
@@ -400,6 +406,50 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w, h): (f32, f
             }
         }
     }
+}
+
+/// A sub-sequence's clip: a bar with its name, and a grip at each end.
+fn paint_sub(
+    list: &mut DrawList,
+    s: &Scene,
+    c: Colors,
+    clip: &SubClip,
+    (ox, top, height): (f32, f32, f32),
+) {
+    let (a, b) = (s.view.x(clip.start), s.view.x(clip.end));
+    let color = if clip.missing { c.danger } else { c.info };
+    let selected = s.selected.sections.contains(&clip.id);
+    if selected {
+        rounded(
+            list,
+            ox + a,
+            top + 2.0,
+            b - a,
+            height - 4.0,
+            4.0,
+            c.foreground,
+        );
+    }
+    let inset = if selected { 1.5 } else { 0.0 };
+    rounded(
+        list,
+        ox + a + inset,
+        top + 2.0 + inset,
+        b - a - 2.0 * inset,
+        height - 4.0 - 2.0 * inset,
+        4.0,
+        color.opacity(0.55),
+    );
+    for x in [a + 2.0, b - 4.0] {
+        rect(list, ox + x, top + 6.0, 2.0, height - 12.0, c.foreground);
+    }
+    let shown = a.max(0.0);
+    list.clip(
+        area(ox + shown + 6.0, top, b - shown - 12.0, height),
+        |list| {
+            list.text(&clip.label, ox + shown + 8.0, top + 6.0, c.foreground, true);
+        },
+    );
 }
 
 /// A handle on each side of the selected keys.
@@ -716,6 +766,7 @@ impl SequencerEditor {
             ticks,
             stills,
             retime: self.retime_box(),
+            subs: self.sub_clips(),
             selection_box: match &self.drag {
                 Some(Drag::Box { from, to, .. }) => Some((*from, *to)),
                 _ => None,

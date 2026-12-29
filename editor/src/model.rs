@@ -207,6 +207,25 @@ impl Model {
         self.flat.as_deref().unwrap_or(&self.sequence)
     }
 
+    /// The length of a nested file, once read.
+    pub fn child_duration(&self, path: &str) -> Option<Tick> {
+        self.nested
+            .get(path)
+            .and_then(|read| read.as_ref().ok())
+            .map(|child| child.duration)
+    }
+
+    /// Whether a sub-sequence plays a file that has not been read: one just
+    /// added, or another take.
+    pub fn unread_nested(&self) -> bool {
+        !self.loading
+            && self
+                .sequence
+                .subsequences
+                .iter()
+                .any(|sub| !self.nested.contains_key(&sub.path))
+    }
+
     /// Note that the sequence changed.
     pub fn changed(&mut self) {
         self.revision += 1;

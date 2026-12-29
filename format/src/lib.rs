@@ -13,6 +13,7 @@ mod migrate;
 mod nest;
 mod pose;
 mod retime;
+mod subsequence;
 mod value;
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,7 @@ pub use eval::{evaluate, PropertyValue};
 pub use folders::{Folder, FOLDER_COLORS};
 pub use nest::MAX_DEPTH;
 pub use pose::{Posed, Values};
+pub use subsequence::{next_take_path, SubSequence, RATE_RANGE};
 pub use value::Value;
 
 pub const EXTENSION: &str = "sequence";
@@ -140,15 +142,6 @@ impl Track {
     pub fn active_at(&self, t: Tick) -> bool {
         self.window.is_none_or(|(from, to)| t >= from && t <= to)
     }
-}
-
-/// A sequence file played from `start` of this one.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SubSequence {
-    pub id: Id,
-    /// Project path.
-    pub path: String,
-    pub start: Tick,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

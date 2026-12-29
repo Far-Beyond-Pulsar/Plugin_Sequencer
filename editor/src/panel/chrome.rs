@@ -406,6 +406,19 @@ impl SequencerEditor {
                         cx.notify();
                     })),
             )
+            .child(
+                Button::new("seq-sub")
+                    .icon(IconName::Plus)
+                    .label("Sub-sequence")
+                    .tooltip("Play another sequence file from the playhead")
+                    .ghost()
+                    .small()
+                    .dropdown_caret(true)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_sub_picker(window, cx);
+                        cx.notify();
+                    })),
+            )
             .child(self.command(
                 icon("seq-save", IconName::FloppyDisk),
                 "Save (Ctrl+S)",
@@ -630,7 +643,18 @@ impl SequencerEditor {
         })
         .flatten();
 
-        if let Some(index) = only_shot {
+        let only_sub = (selected.sections.len() == 1
+            && selected.keys.is_empty()
+            && selected.tracks.is_empty()
+            && selected.bindings.is_empty()
+            && selected.folders.is_empty())
+        .then(|| selected.sections.first().copied())
+        .flatten()
+        .filter(|id| sequence.subsequence(*id).is_some());
+
+        if let Some(id) = only_sub {
+            body = self.sub_details(body, id, cx);
+        } else if let Some(index) = only_shot {
             let shot = sequence.shots[index].clone();
             let start = sequence.timecode(shot.start);
             let frames = (sequence.shot_end(index) - shot.start) / sequence.ticks_per_frame();

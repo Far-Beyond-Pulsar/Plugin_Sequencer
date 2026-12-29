@@ -14,6 +14,7 @@ mod objects;
 mod playback;
 mod pointer;
 mod side;
+mod subsequences;
 mod timeline;
 
 use std::cell::{Cell, RefCell};
@@ -36,7 +37,7 @@ use ui_common::in_task::InTask as _;
 use ui_common::AssetPicker;
 use ui_gpu_canvas::GpuCanvas;
 
-use crate::layout::{Rows, View, LABEL_WIDTH};
+use crate::layout::{Rows, SubPart, View, LABEL_WIDTH};
 use crate::model::{self, Model, Nested};
 use crate::monitor::Monitors;
 use crate::selection::Selection;
@@ -61,6 +62,13 @@ enum Drag {
         grabbed: Tick,
         span: (Tick, Tick),
         camera: Id,
+        before: Arc<Sequence>,
+    },
+    /// Moving or trimming a sub-sequence's clip.
+    Sub {
+        id: Id,
+        part: SubPart,
+        grabbed: Tick,
         before: Arc<Sequence>,
     },
     /// Dragging rows of the track list onto another row.
@@ -106,6 +114,8 @@ pub struct SequencerEditor {
     _load: Task<()>,
     /// Read the sub-sequence files again: they may have been saved since.
     stale_nested: bool,
+    /// Reading them now.
+    reading_nested: bool,
     _reload: Option<Task<()>>,
     /// Advances the camera stills.
     _monitor_clock: Task<()>,
@@ -211,6 +221,7 @@ impl SequencerEditor {
         Self {
             _load: load,
             stale_nested: false,
+            reading_nested: false,
             _reload: None,
             _monitor_clock: clock,
             model: Model::opening(path),
@@ -298,7 +309,8 @@ impl Render for SequencerEditor {
             self.last_frame = Some(Instant::now());
             self.play_on_next_frame(window, cx);
         }
-        if std::mem::take(&mut self.stale_nested) {
+        let unread = !self.reading_nested && self.model.unread_nested();
+        if std::mem::take(&mut self.stale_nested) || unread {
             self.reload_nested(cx);
         }
         self.ui_drawn = (Instant::now(), self.program_camera());

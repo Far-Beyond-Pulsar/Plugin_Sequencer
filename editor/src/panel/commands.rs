@@ -64,6 +64,7 @@ impl SequencerEditor {
         self.model.edit(|s| {
             s.delete_keys(&selected.keys);
             s.delete_shots(&selected.sections);
+            s.remove_subsequences(&selected.sections);
             s.remove_tracks(&selected.tracks);
             s.remove_bindings(&selected.bindings);
             s.remove_folders(&selected.folders);

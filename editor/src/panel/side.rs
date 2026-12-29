@@ -12,6 +12,7 @@ use ui::popup_menu::{PopupMenu, PopupMenuExt as _};
 use ui::PixelsExt as _;
 use ui::{h_flex, v_flex, ActiveTheme, IconName, Selectable as _, Sizable as _};
 
+use super::subsequences::{file_label, take_items};
 use super::{binding_color, Drag, SequencerEditor};
 use crate::layout::{self, Row, CUTS_HEIGHT, NAV_HEIGHT, RULER_HEIGHT, STRIP_HEIGHT};
 use crate::level;
@@ -36,6 +37,10 @@ impl SequencerEditor {
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     let extend = event.modifiers.shift;
                     this.model.select(|s| s.pick(kind, &[target], extend));
+                    if kind == Kind::Section {
+                        cx.notify();
+                        return;
+                    }
                     let selection = &this.model.selection;
                     this.drag = Some(Drag::Rows {
                         ids: selection
@@ -61,7 +66,7 @@ impl SequencerEditor {
         };
         let (ids, copy) = (ids.clone(), *copy);
         // A click: dropped on itself.
-        if let Some(Row::Folder(id) | Row::Object(id) | Row::Track(id)) = onto {
+        if let Some(Row::Sub(id) | Row::Folder(id) | Row::Object(id) | Row::Track(id)) = onto {
             if ids.contains(&id) {
                 return;
             }
@@ -72,13 +77,13 @@ impl SequencerEditor {
             Some(Row::Folder(id)) => Some(id),
             Some(Row::Object(id)) => sequence.binding(id).and_then(|b| b.folder),
             Some(Row::Track(id)) => sequence.track(id).and_then(|t| t.folder),
-            None => None,
+            Some(Row::Sub(_)) | None => None,
         };
         let binding = match onto {
             Some(Row::Object(id)) => Some(id),
             Some(Row::Track(id)) => sequence.track(id).map(|t| t.binding),
             Some(Row::Folder(id)) => sequence.folder(id).and_then(|f| f.binding),
-            None => None,
+            Some(Row::Sub(_)) | None => None,
         };
         if copy {
             if let Some(binding) = binding {
@@ -182,6 +187,26 @@ impl SequencerEditor {
                 this.model.toggle_solo(id);
                 cx.notify();
             }))
+    }
+
+    fn sub_row(
+        &mut self,
+        row: Stateful<Div>,
+        id: Id,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let found = self.model.sequence.subsequence(id)?;
+        let name = file_label(&found.path).to_owned();
+        let takes = self.take_menu(id, cx);
+        let label = self.row_name(("seq-sub-name", id as usize), Kind::Section, id, cx);
+        let theme = cx.theme();
+        let selected = self.model.selection.sections.contains(&id);
+        Some(
+            row.when(selected, |d| d.bg(theme.info.opacity(0.3)))
+                .child(ui::Icon::new(IconName::MediaVideo).xsmall())
+                .child(label.truncate().child(name))
+                .child(takes),
+        )
     }
 
     fn folder_row(
@@ -554,6 +579,7 @@ impl SequencerEditor {
                     MouseButton::Right,
                     cx.listener(move |this, _, _, cx| {
                         let (kind, id) = match row {
+                            Row::Sub(id) => (Kind::Section, id),
                             Row::Folder(id) => (Kind::Folder, id),
                             Row::Object(id) => (Kind::Binding, id),
                             Row::Track(id) => (Kind::Track, id),
@@ -563,6 +589,7 @@ impl SequencerEditor {
                     }),
                 );
             let child = match row {
+                Row::Sub(id) => self.sub_row(element, id, cx),
                 Row::Folder(folder) => self.folder_row(element, folder, cx),
                 Row::Object(binding) => self.object_row(element, binding, cx),
                 Row::Track(track) => self.track_row(element, track, index, cx),
@@ -690,6 +717,14 @@ fn row_menu(
             });
         })
     };
+    if let Row::Sub(id) = row {
+        menu = take_items(menu, entity, id, cx);
+        return item(
+            menu,
+            "Delete".into(),
+            Box::new(|this, _, _| this.delete_selection()),
+        );
+    }
     menu = item(
         menu,
         "New folder".into(),
@@ -705,6 +740,7 @@ fn row_menu(
     let editor = entity.read(cx);
     let sequence = &editor.model.sequence;
     let (binding, inside) = match row {
+        Row::Sub(_) => (None, None),
         Row::Folder(id) => sequence
             .folder(id)
             .map_or((None, None), |f| (f.binding, f.parent)),
@@ -735,6 +771,7 @@ fn row_menu(
         );
     }
     let delete = match row {
+        Row::Sub(_) => "Delete",
         Row::Folder(_) => "Delete folder (keep contents)",
         Row::Object(_) => "Delete object",
         Row::Track(_) => "Delete track",

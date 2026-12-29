@@ -78,6 +78,8 @@ impl View {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// A sub-sequence's clip.
+    Sub(Id),
     Folder(Id),
     Object(Id),
     Track(Id),
@@ -135,6 +137,11 @@ pub fn lanes(sequence: &Sequence, rows: &Rows) -> Vec<Lane> {
         lanes: Vec::new(),
         top: 0.0,
     };
+    for sub in &sequence.subsequences {
+        if walk.matches(&sub.path) {
+            walk.push(Row::Sub(sub.id), ROW_HEIGHT, 0);
+        }
+    }
     walk.level(None, None, 0, false);
     walk.lanes
 }
@@ -310,7 +317,7 @@ pub fn points(
     let at = |(id, t): (Id, Tick)| (id, None, view.x(t), y);
     let track = match lane.row {
         Row::Track(track) => track,
-        Row::Folder(_) => return Vec::new(),
+        Row::Folder(_) | Row::Sub(_) => return Vec::new(),
         // An object's row gathers the keys of all its tracks.
         Row::Object(binding) => {
             return sequence
@@ -419,6 +426,43 @@ pub fn hit(sequence: &Sequence, rows: &Rows, view: View, x: f32, y: f32, scroll:
         .filter(|(.., d)| *d <= GRAB)
         .min_by(|a, b| a.2.total_cmp(&b.2))
         .map_or(Hit::Row(lane.row), |(id, channel, _)| Hit::Key(id, channel))
+}
+
+/// Where a sub-sequence's clip is grabbed: its edges trim it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubPart {
+    Start,
+    Body,
+    End,
+}
+
+/// A sub-sequence on its row.
+#[derive(Clone, Debug)]
+pub struct SubClip {
+    pub id: Id,
+    pub start: Tick,
+    pub end: Tick,
+    pub label: String,
+    /// Its file could not be read.
+    pub missing: bool,
+}
+
+impl SubClip {
+    pub fn hit(&self, view: View, x: f32) -> Option<SubPart> {
+        let (a, b) = (view.x(self.start), view.x(self.end));
+        if x < a - 2.0 || x > b + 2.0 {
+            return None;
+        }
+        // A short clip keeps a body to move it by.
+        let edge = ((b - a) / 3.0).clamp(1.0, GRAB);
+        Some(if x <= a + edge {
+            SubPart::Start
+        } else if x >= b - edge {
+            SubPart::End
+        } else {
+            SubPart::Body
+        })
+    }
 }
 
 /// How far outside the selected keys the retime handles stand.
@@ -613,6 +657,26 @@ mod tests {
         assert_eq!(found.hit(view, left, y, 0.0), Some(true));
         assert_eq!(found.hit(view, right, y, 0.0), Some(false));
         assert_eq!(found.hit(view, view.x(found.first), y, 0.0), None);
+    }
+
+    #[test]
+    fn a_sub_sequence_clip_is_moved_by_its_body_and_trimmed_by_its_edges() {
+        let mut seq = Sequence::new("t");
+        let id = seq.add_subsequence("cuts/a.sequence", 0);
+        assert_eq!(lanes(&seq, &Rows::default())[0].row, Row::Sub(id));
+        let view = View::fit(seq.duration, 800.0);
+        let clip = SubClip {
+            id,
+            start: 0,
+            end: 4 * TICKS_PER_SECOND,
+            label: String::new(),
+            missing: false,
+        };
+        let (a, b) = (view.x(clip.start), view.x(clip.end));
+        assert_eq!(clip.hit(view, a + 1.0), Some(SubPart::Start));
+        assert_eq!(clip.hit(view, (a + b) / 2.0), Some(SubPart::Body));
+        assert_eq!(clip.hit(view, b - 1.0), Some(SubPart::End));
+        assert_eq!(clip.hit(view, b + 20.0), None);
     }
 
     #[test]
