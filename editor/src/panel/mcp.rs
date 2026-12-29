@@ -1213,7 +1213,7 @@ fn aim(args: &Json, size: (u32, u32), cx: &mut App) -> Result<Shooting, String> 
             editor.model.time = t;
             editor.model.pose();
             let pose = level::camera_pose(&scene.read().world, &object);
-            let still = pose.and_then(|pose| Still::new(&scene, Some(pipeline), pose, size));
+            let still = pose.and_then(|pose| Still::new(editor.monitors.origin(), &scene, Some(pipeline), pose, size));
             cx.notify();
             let Some(still) = still else {
                 restore(editor, time, previewing);

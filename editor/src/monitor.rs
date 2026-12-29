@@ -141,6 +141,7 @@ pub struct Still {
 
 impl Still {
     pub fn new(
+        origin: &'static str,
         scene: &SharedScene,
         pipeline: Option<String>,
         pose: EditorCameraState,
@@ -151,7 +152,7 @@ impl Still {
         let mailbox = mailbox(&engine)?;
         mailbox.set_render_pipeline(pipeline);
         mailbox.queue_camera(pose);
-        let runtime = runtime("Sequencer still", 0, UpdateMode::OnDemand(0), &engine);
+        let runtime = runtime(origin, "Sequencer still", 0, UpdateMode::OnDemand(0), &engine);
         runtime.set_output(target.clone());
         runtime.set_visible(true);
         runtime.request_frames(1);
@@ -240,6 +241,11 @@ pub struct Monitors {
 }
 
 impl Monitors {
+    /// The package these renderers belong to.
+    pub fn origin(&self) -> &'static str {
+        self.origin
+    }
+
     pub fn new(origin: &'static str) -> Self {
         Self {
             origin,
