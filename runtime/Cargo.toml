@@ -29,6 +29,9 @@ engine_fs = { workspace = true }
 engine_state = { workspace = true }
 # Interruptions and missing bindings show in the Problems panel.
 pulsar_findings = { workspace = true }
+# The game events a sequence raises.
+pulsar_events = { workspace = true }
+inventory = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tracing = { workspace = true }

@@ -3,14 +3,16 @@
 //! - [`director`]: which sequences play, interruption, layering, restore.
 //! - [`world`]: the director's hands on a SceneDB world.
 //! - [`session`]: the director per session, its frame system and calls.
+//! - [`events`]: the game events a sequence raises.
 //! - [`component`]: the optional "play on level start" component.
 //! - [`script`]: the `sequence::*` script functions.
 
 pub mod component;
 pub mod director;
+pub mod events;
 pub mod script;
 pub mod session;
 pub mod world;
 
 pub use component::SequencePlayerComponent;
-pub use director::{Director, Outcome, PlayId, PlayOptions, Stage};
+pub use director::{Director, Outcome, PlayId, PlayOptions, Signal, SignalKind, Stage};

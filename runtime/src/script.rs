@@ -5,7 +5,8 @@ use pulsar_script_vm::{Host, NativeFn, ScriptError};
 use crate::director::{PlayId, PlayOptions};
 use crate::session::with_playback;
 
-fn play(host: &mut Host<'_>, path: &str, options: PlayOptions) -> Result<i64, ScriptError> {
+fn play(host: &mut Host<'_>, path: &str, mut options: PlayOptions) -> Result<i64, ScriptError> {
+    options.owner = Some(host.entity.bits());
     let caller = format!("a script on {:?}", host.entity);
     let world = host.world_mut()?;
     with_playback(world, |p| p.play(path, options, &caller))

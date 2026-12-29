@@ -43,6 +43,28 @@ pub struct PlayOptions {
     pub bindings: BTreeMap<String, String>,
     pub looping: Option<bool>,
     pub rate: Option<f64>,
+    /// The entity that played it, whose channel its events also go to.
+    pub owner: Option<u64>,
+    /// The file it was loaded from, named in its events; the sequence's name
+    /// when empty.
+    pub source: String,
+}
+
+/// Something the game is told: see [`crate::events`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signal {
+    pub play: PlayId,
+    pub sequence: String,
+    pub owner: Option<u64>,
+    pub kind: SignalKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignalKind {
+    Started,
+    /// The playhead passed the marker of this name.
+    Marker(String),
+    Ended(Outcome),
 }
 
 /// How a play ended.
@@ -96,9 +118,25 @@ struct Player {
     paused: bool,
     ending: Option<Ending>,
     holds: BTreeSet<PropertyRef>,
+    /// Whether its start has been signalled.
+    started: bool,
 }
 
 impl Player {
+    fn signal(&self, kind: SignalKind) -> Signal {
+        let source = &self.options.source;
+        Signal {
+            play: self.id,
+            sequence: if source.is_empty() {
+                self.sequence.name.clone()
+            } else {
+                source.clone()
+            },
+            owner: self.options.owner,
+            kind,
+        }
+    }
+
     fn layered(&self) -> bool {
         self.sequence.settings.layered
     }
@@ -126,6 +164,7 @@ pub struct Director {
     view: Option<String>,
     ended: BTreeMap<PlayId, Outcome>,
     notices: Vec<Notice>,
+    signals: Vec<Signal>,
 }
 
 impl Director {
@@ -173,6 +212,7 @@ impl Director {
             paused: false,
             ending: None,
             holds: BTreeSet::new(),
+            started: false,
         });
         Ok(self.next)
     }
@@ -240,6 +280,18 @@ impl Director {
         std::mem::take(&mut self.notices)
     }
 
+    /// What has started, passed a marker or ended since the last call.
+    pub fn take_signals(&mut self) -> Vec<Signal> {
+        std::mem::take(&mut self.signals)
+    }
+
+    fn start_signals(&mut self) {
+        for player in self.players.iter_mut().filter(|p| !p.started) {
+            player.started = true;
+            self.signals.push(player.signal(SignalKind::Started));
+        }
+    }
+
     /// One frame: end what is ending, move the playheads, fire events, write
     /// properties and choose the view.
     pub fn advance(&mut self, stage: &mut dyn Stage, delta_seconds: f64) {
@@ -249,6 +301,8 @@ impl Director {
         for id in self.ids(|p| p.ending.is_some()) {
             self.end(stage, id);
         }
+        // After the endings, so what replaced them is heard after them.
+        self.start_signals();
         // Layered in start order, then the exclusive one, so it wins.
         let mut order = self.ids(Player::layered);
         order.extend(self.ids(|p| !p.layered()));
@@ -332,6 +386,18 @@ impl Director {
         let player = &mut self.players[index];
         let from = player.fired;
         player.fired = from.max(to);
+        // A skipped or interrupted rest passes no markers.
+        if !required_only {
+            let markers = player
+                .sequence
+                .markers
+                .iter()
+                .filter(|m| m.t > from && m.t <= to);
+            for marker in markers {
+                self.signals
+                    .push(player.signal(SignalKind::Marker(marker.name.clone())));
+            }
+        }
         let Some(objects) = &player.objects else {
             return;
         };
@@ -434,6 +500,10 @@ impl Director {
             return;
         };
         let player = self.players.remove(index);
+        if !player.started {
+            self.signals.push(player.signal(SignalKind::Started));
+        }
+        self.signals.push(player.signal(SignalKind::Ended(outcome)));
         for target in &player.holds {
             if self.players.iter().any(|p| p.holds.contains(target)) {
                 continue;

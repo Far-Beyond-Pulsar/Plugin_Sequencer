@@ -11,7 +11,7 @@ use pulsar_world_registry::SystemContext;
 use sequencer_format::Sequence;
 
 use crate::component::SequencePlayerComponent;
-use crate::director::{Director, Notice, PlayId, PlayOptions};
+use crate::director::{Director, Notice, PlayId, PlayOptions, Signal};
 use crate::world::{PropertyCache, WorldStage};
 
 const FINDINGS: &str = "sequencer";
@@ -81,10 +81,11 @@ impl Playback {
     pub fn play(
         &mut self,
         path: &str,
-        options: PlayOptions,
+        mut options: PlayOptions,
         caller: &str,
     ) -> Result<PlayId, String> {
         let sequence = self.load(path)?;
+        options.source = path.to_owned();
         self.director
             .play(sequence, options, caller)
             .map_err(|refused| refused.to_string())
@@ -120,6 +121,7 @@ pub fn level_ended(world: &mut World) {
         if let Some(mut playback) = world.get_mut::<Playback>(entity) {
             playback.director.stop_all();
         }
+        // The level is gone: nothing left to hear how its sequences ended.
         advance(world, 0.0);
     }
     for entity in holders {
@@ -128,15 +130,15 @@ pub fn level_ended(world: &mut World) {
     pulsar_findings::publish(FINDINGS, Vec::new());
 }
 
-/// Advance the director one frame over `world`.
-pub fn advance(world: &mut World, delta_seconds: f64) {
+/// Advance the director one frame over `world`. Returns what to tell the game.
+pub fn advance(world: &mut World, delta_seconds: f64) -> Vec<Signal> {
     let entity = holder(world);
     // Taken out so the director can write the world it lives in.
     let Some(mut playback) = world
         .get_mut::<Playback>(entity)
         .map(|mut p| std::mem::take(&mut *p))
     else {
-        return;
+        return Vec::new();
     };
     let Playback {
         director, cache, ..
@@ -144,18 +146,21 @@ pub fn advance(world: &mut World, delta_seconds: f64) {
     if !director.is_idle() {
         director.advance(&mut WorldStage { world, cache }, delta_seconds);
     }
+    let signals = director.take_signals();
     let notices = director.take_notices();
     playback.report(notices);
     if let Some(mut slot) = world.get_mut::<Playback>(entity) {
         *slot = playback;
     }
+    signals
 }
 
 /// The frame's step: start the level's sequences, then advance.
 pub fn run(cx: &mut SystemContext<'_>) {
     let world = &mut *cx.world;
     start_players(world);
-    advance(world, f64::from(cx.delta_seconds));
+    let signals = advance(world, f64::from(cx.delta_seconds));
+    crate::events::publish(cx.events, signals);
 }
 
 /// Start the sequence of each `play_on_start` player that has not played yet.
@@ -178,8 +183,12 @@ fn start_players(world: &mut World) {
                 if !playback.tried.insert(*entity) {
                     return false;
                 }
+                let options = PlayOptions {
+                    owner: Some(entity.bits()),
+                    ..PlayOptions::default()
+                };
                 playback
-                    .play(path, PlayOptions::default(), "the level")
+                    .play(path, options, "the level")
                     .inspect_err(|error| tracing::warn!("sequencer: {error}"))
                     .is_ok()
             })
