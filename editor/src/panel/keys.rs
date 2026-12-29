@@ -194,8 +194,14 @@ impl SequencerEditor {
         });
         let panel = on::<NewFolder>(panel, cx, |t, _| t.new_folder());
         let panel = panel.on_action(cx.listener(|editor, _: &RenameSelection, window, cx| {
-            if let Some(folder) = editor.model.selection.folders.first().copied() {
-                editor.start_rename(folder, window, cx);
+            let selection = &editor.model.selection;
+            if let Some(id) = selection
+                .folders
+                .first()
+                .or(selection.bindings.first())
+                .copied()
+            {
+                editor.start_rename(id, window, cx);
                 cx.notify();
             }
         }));

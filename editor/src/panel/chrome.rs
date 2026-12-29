@@ -652,7 +652,18 @@ impl SequencerEditor {
         .flatten()
         .filter(|id| sequence.subsequence(*id).is_some());
 
-        if let Some(id) = only_sub {
+        let only_binding = (selected.bindings.len() == 1
+            && selected.keys.is_empty()
+            && selected.tracks.is_empty()
+            && selected.sections.is_empty()
+            && selected.folders.is_empty())
+        .then(|| selected.bindings.first().copied())
+        .flatten()
+        .filter(|id| sequence.binding(*id).is_some());
+
+        if let Some(id) = only_binding {
+            body = self.binding_details(body, id, cx);
+        } else if let Some(id) = only_sub {
             body = self.sub_details(body, id, cx);
         } else if let Some(index) = only_shot {
             let shot = sequence.shots[index].clone();
@@ -675,11 +686,7 @@ impl SequencerEditor {
                         .xsmall()
                         .selected(camera == shot.camera)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.model.edit(|s| {
-                                if let Some(shot) = s.shots.get_mut(index) {
-                                    shot.camera = camera;
-                                }
-                            });
+                            this.set_shot_camera(index, camera);
                             cx.notify();
                         })),
                 );

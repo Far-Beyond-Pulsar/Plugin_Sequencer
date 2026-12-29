@@ -26,6 +26,14 @@ impl SequencerEditor {
         self.model.seek(to);
     }
 
+    pub(super) fn set_shot_camera(&mut self, index: usize, camera: Id) {
+        self.model.edit(|s| {
+            if let Some(shot) = s.shots.get_mut(index) {
+                shot.camera = camera;
+            }
+        });
+    }
+
     pub(super) fn split_shot(&mut self) {
         let t = self.model.time;
         self.model.edit(|s| {

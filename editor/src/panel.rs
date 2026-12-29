@@ -13,6 +13,7 @@ mod keys;
 mod objects;
 mod playback;
 mod pointer;
+mod roles;
 mod side;
 mod subsequences;
 mod timeline;

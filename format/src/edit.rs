@@ -17,6 +17,47 @@ impl Sequence {
         id
     }
 
+    /// A new role, named `name` or the next free `name 2`, `name 3`, ...
+    pub fn add_role(&mut self, name: &str) -> Id {
+        let name = self.free_binding_name(name, None);
+        self.add_binding(name, Target::Role { default: None })
+    }
+
+    /// `name`, or `name` with the first number no other binding than `except`
+    /// has. Play calls and player components fill roles by name.
+    fn free_binding_name(&self, name: &str, except: Option<Id>) -> String {
+        let taken = |name: &str| {
+            self.bindings
+                .iter()
+                .any(|b| Some(b.id) != except && b.name == name)
+        };
+        let mut candidate = name.to_owned();
+        let mut number = 2;
+        while taken(&candidate) {
+            candidate = format!("{name} {number}");
+            number += 1;
+        }
+        candidate
+    }
+
+    /// Rename a binding; an empty name is ignored.
+    pub fn rename_binding(&mut self, id: Id, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let name = self.free_binding_name(name, Some(id));
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.id == id) {
+            binding.name = name;
+        }
+    }
+
+    pub fn set_target(&mut self, id: Id, target: Target) {
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.id == id) {
+            binding.target = target;
+        }
+    }
+
     pub fn add_track(&mut self, binding: Id, data: TrackData) -> Id {
         let id = self.alloc_id();
         self.tracks.push(Track {

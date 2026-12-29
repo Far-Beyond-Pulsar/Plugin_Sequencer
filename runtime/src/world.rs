@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pulsar_reflection::{PropertyMetadata, REGISTRY};
-use pulsar_scene_model::{SceneWorldExt, Transform, TransformValue, ViewOverride};
+use pulsar_scene_model::{Name, SceneWorldExt, Transform, TransformValue, ViewOverride};
 use pulsar_scenedb::{Entity, World};
 use pulsar_world_registry::instances::resolve_instance;
 use pulsar_world_registry::{any_to_json, json_to_any, WorldComponentRegistration};
@@ -79,8 +79,15 @@ fn transform_field(transform: &TransformValue, property: &str) -> Option<[f64; 3
 }
 
 impl Stage for WorldStage<'_> {
-    fn exists(&self, object: &str) -> bool {
-        self.world.entity_for(object).is_some()
+    fn resolve(&self, object: &str) -> Option<String> {
+        if self.world.entity_for(object).is_some() {
+            return Some(object.to_owned());
+        }
+        let (entity, _) = self
+            .world
+            .query::<&Name>()
+            .find(|(_, name)| name.0 == object)?;
+        self.world.stable_id_of(entity).map(str::to_owned)
     }
 
     fn read(&self, target: &PropertyRef) -> Option<Value> {

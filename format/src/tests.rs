@@ -398,3 +398,20 @@ fn flattening_honours_offset_length_and_rate() {
     let cuts: Vec<_> = flat.shots.iter().map(|s| (s.start, s.camera)).collect();
     assert_eq!(cuts, [(2 * S, door), (3 * S, lamp)]);
 }
+
+#[test]
+fn roles_keep_unique_names_and_take_a_default() {
+    let mut sequence = Sequence::new("roles");
+    let hero = sequence.add_role("Role");
+    let other = sequence.add_role("Role");
+    assert_eq!(sequence.binding(other).unwrap().name, "Role 2");
+    sequence.rename_binding(hero, "  Hero ");
+    sequence.rename_binding(other, "Hero");
+    sequence.rename_binding(other, "  ");
+    assert_eq!(sequence.binding(other).unwrap().name, "Hero 2");
+    let target = Target::Role {
+        default: Some("knight".into()),
+    };
+    sequence.set_target(hero, target.clone());
+    assert_eq!(sequence.binding(hero).unwrap().target, target);
+}

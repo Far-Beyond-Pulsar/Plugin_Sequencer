@@ -14,5 +14,5 @@ pub mod script;
 pub mod session;
 pub mod world;
 
-pub use component::SequencePlayerComponent;
+pub use component::{RoleBinding, SequencePlayerComponent};
 pub use director::{Director, Outcome, PlayId, PlayOptions, Signal, SignalKind, Stage};

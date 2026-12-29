@@ -28,7 +28,8 @@ pub struct PropertyRef {
 
 /// What the director drives. Objects are named by stable id.
 pub trait Stage {
-    fn exists(&self, object: &str) -> bool;
+    /// The stable id of the object `object` names, while there is one.
+    fn resolve(&self, object: &str) -> Option<String>;
     fn read(&self, property: &PropertyRef) -> Option<Value>;
     fn write(&mut self, property: &PropertyRef, value: &Value) -> Result<(), String>;
     fn call(&mut self, object: &str, component: &str, method: &str) -> Result<(), String>;
@@ -110,8 +111,11 @@ struct Player {
     id: PlayId,
     sequence: Arc<Sequence>,
     options: PlayOptions,
-    /// Binding id to stable id; resolved on the first advance.
-    objects: Option<BTreeMap<Id, String>>,
+    /// Binding id to stable id. A binding whose object is absent is looked
+    /// for again each advance.
+    objects: BTreeMap<Id, String>,
+    /// The absent bindings already warned about.
+    missing: BTreeSet<Id>,
     time: f64,
     /// Events at or before this tick have fired.
     fired: Tick,
@@ -206,7 +210,8 @@ impl Director {
             id: self.next,
             sequence,
             options,
-            objects: None,
+            objects: BTreeMap::new(),
+            missing: BTreeSet::new(),
             time: 0.0,
             fired: -1,
             paused: false,
@@ -351,32 +356,33 @@ impl Director {
     }
 
     fn bind(&mut self, stage: &mut dyn Stage) {
-        for player in self.players.iter_mut().filter(|p| p.objects.is_none()) {
-            let mut objects = BTreeMap::new();
+        for player in &mut self.players {
             for binding in &player.sequence.bindings {
+                if player.objects.contains_key(&binding.id) {
+                    continue;
+                }
                 let wanted = player
                     .options
                     .bindings
                     .get(&binding.name)
-                    .cloned()
-                    .or_else(|| match &binding.target {
-                        Target::Object(id) => Some(id.clone()),
-                        Target::Role { default } => default.clone(),
+                    .or(match &binding.target {
+                        Target::Object(id) => Some(id),
+                        Target::Role { default } => default.as_ref(),
                     });
-                match wanted.filter(|id| stage.exists(id)) {
+                match wanted.and_then(|wanted| stage.resolve(wanted)) {
                     Some(id) => {
-                        objects.insert(binding.id, id);
+                        player.objects.insert(binding.id, id);
                     }
-                    None => self.notices.push(Notice {
+                    None if player.missing.insert(binding.id) => self.notices.push(Notice {
                         key: format!("binding:{}:{}", player.sequence.name, binding.name),
                         message: format!(
-                            "`{}`: no object for `{}`; its tracks are skipped",
+                            "`{}`: no object for `{}`; its tracks are skipped until there is one",
                             player.sequence.name, binding.name
                         ),
                     }),
+                    None => {}
                 }
             }
-            player.objects = Some(objects);
         }
     }
 
@@ -398,9 +404,7 @@ impl Director {
                     .push(player.signal(SignalKind::Marker(marker.name.clone())));
             }
         }
-        let Some(objects) = &player.objects else {
-            return;
-        };
+        let objects = &player.objects;
         let mut due = Vec::new();
         for track in player.sequence.tracks.iter().filter(|t| !t.muted) {
             let (TrackData::Events(events), Some(object)) =
@@ -431,9 +435,7 @@ impl Director {
 
     fn apply(&mut self, stage: &mut dyn Stage, index: usize, t: Tick) {
         let player = &mut self.players[index];
-        let Some(objects) = &player.objects else {
-            return;
-        };
+        let objects = &player.objects;
         let live = |track: &&sequencer_format::Track| !track.muted && track.active_at(t);
         for track in player.sequence.tracks.iter().filter(live) {
             let TrackData::Property {
@@ -526,7 +528,7 @@ impl Director {
         let shot = |p: &Player| {
             let t = p.time.round() as Tick;
             let camera = p.sequence.shot_at(t)?.camera;
-            p.objects.as_ref()?.get(&camera).cloned()
+            p.objects.get(&camera).cloned()
         };
         let exclusive = self.players.iter().filter(|p| !p.layered()).find_map(shot);
         let view = exclusive.or_else(|| {

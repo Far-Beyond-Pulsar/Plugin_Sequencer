@@ -6,7 +6,7 @@ component methods and cut between cameras.
 ## Using it
 
 1. Create a `.sequence` file and open it.
-2. Select an object in the level, then **+ Selected object**.
+2. Add objects with **+ Object** (the level selection is offered first), or a role.
 3. **+** on the object adds a property or event track. Change the object in
    the level, then press the track's diamond to key it at the playhead.
 4. Number keys `1`-`9` (or **Cut**) cut to that object's camera.
@@ -15,4 +15,17 @@ component methods and cut between cameras.
 
 A new sequence interrupts the one playing and logs a warning, unless its
 **Playback** menu marks it layered.
+
+
+Ctrl+C, X, V and D copy, cut, paste (at the playhead) and duplicate; Alt-drag
+copies. Ctrl+G groups objects or tracks in a folder, F2 renames, and the bars
+beside several selected keys retime them. A sub-sequence clip can be moved,
+trimmed, sped up and switched between takes.
+
+A **role** is an object chosen when the sequence is played: by
+`sequence::play_bound`, or by the `roles` of a `SequencePlayerComponent`. An
+object that is not there yet is bound when it appears.
+
+Scripts need not poll: `SequenceStarted`, `SequenceMarker` and `SequenceEnded`
+are events of `SequencePlayerComponent`.
 

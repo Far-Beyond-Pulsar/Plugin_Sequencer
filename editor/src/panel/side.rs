@@ -135,17 +135,22 @@ impl SequencerEditor {
         });
     }
 
-    /// Type a new name for `folder` in its row.
-    pub(super) fn start_rename(&mut self, folder: Id, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = self.model.sequence.folder(folder).map(|f| f.name.clone()) else {
+    /// Type a new name for the folder or object `id` in its row.
+    pub(super) fn start_rename(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let sequence = &self.model.sequence;
+        let Some(name) = sequence
+            .folder(id)
+            .map(|f| f.name.clone())
+            .or_else(|| sequence.binding(id).map(|b| b.name.clone()))
+        else {
             return;
         };
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
         let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                if let Some((folder, input, _)) = this.rename.take() {
+                if let Some((id, input, _)) = this.rename.take() {
                     let name = input.read(cx).value().to_string();
-                    this.model.edit(|s| s.rename_folder(folder, &name));
+                    this.rename_item(id, &name);
                     if matches!(event, InputEvent::PressEnter { .. }) {
                         window.focus(&this.focus_handle, cx);
                     }
@@ -154,7 +159,33 @@ impl SequencerEditor {
             }
         });
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.rename = Some((folder, input, subscription));
+        self.rename = Some((id, input, subscription));
+    }
+
+    /// Rename the folder or object `id` (ids are unique across both).
+    pub(super) fn rename_item(&mut self, id: Id, name: &str) {
+        self.model.edit(|s| {
+            s.rename_folder(id, name);
+            if s.binding(id).is_some() {
+                s.rename_binding(id, name);
+            }
+        });
+    }
+
+    pub(super) fn toggle_mute(&mut self, track: Id) {
+        self.model.edit(|s| {
+            if let Some(t) = s.tracks.iter_mut().find(|t| t.id == track) {
+                t.muted ^= true;
+            }
+        });
+    }
+
+    pub(super) fn toggle_lock(&mut self, track: Id) {
+        self.model.edit(|s| {
+            if let Some(t) = s.tracks.iter_mut().find(|t| t.id == track) {
+                t.locked ^= true;
+            }
+        });
     }
 
     fn fold_button(&self, id: Id, cx: &mut Context<Self>) -> Button {
@@ -396,15 +427,29 @@ impl SequencerEditor {
                 menu.scrollable().max_h(px(360.))
             });
         let selected = self.model.selection.bindings.contains(&binding);
-        let name = self
-            .row_name(
-                ("seq-object-name", binding as usize),
-                Kind::Binding,
-                binding,
-                cx,
-            )
-            .truncate()
-            .child(name);
+        let name = match &self.rename {
+            Some((id, input, _)) if *id == binding => div()
+                .flex_1()
+                .min_w_0()
+                .child(TextInput::new(input).xsmall())
+                .into_any_element(),
+            _ => self
+                .row_name(
+                    ("seq-object-name", binding as usize),
+                    Kind::Binding,
+                    binding,
+                    cx,
+                )
+                .truncate()
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    if event.click_count() == 2 {
+                        this.start_rename(binding, window, cx);
+                        cx.notify();
+                    }
+                }))
+                .child(name)
+                .into_any_element(),
+        };
         let theme = cx.theme();
         Some(
             row.bg(if selected {
@@ -460,20 +505,12 @@ impl SequencerEditor {
         };
         let mute =
             toggle("seq-mute", "M", "Mute", muted).on_click(cx.listener(move |this, _, _, cx| {
-                this.model.edit(|s| {
-                    if let Some(t) = s.tracks.iter_mut().find(|t| t.id == track) {
-                        t.muted ^= true;
-                    }
-                });
+                this.toggle_mute(track);
                 cx.notify();
             }));
         let lock =
             toggle("seq-lock", "L", "Lock", locked).on_click(cx.listener(move |this, _, _, cx| {
-                this.model.edit(|s| {
-                    if let Some(t) = s.tracks.iter_mut().find(|t| t.id == track) {
-                        t.locked ^= true;
-                    }
-                });
+                this.toggle_lock(track);
                 cx.notify();
             }));
         let curve = Button::new(("seq-curve", index))

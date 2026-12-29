@@ -9,6 +9,7 @@ use ui::{h_flex, v_flex, ActiveTheme, IconName, Sizable as _};
 
 use super::SequencerEditor;
 use crate::level::{self, LevelObject};
+use crate::selection::Selection;
 
 const ROW: f32 = 26.0;
 
@@ -93,13 +94,24 @@ impl SequencerEditor {
             .any(|b| matches!(&b.target, Target::Object(bound) if bound == id))
     }
 
-    fn add_object(&mut self, object: LevelObject) {
+    pub(super) fn add_object(&mut self, object: LevelObject) {
         if self.is_bound(&object.id) {
             self.model.status = format!("{} is already in the sequence", object.name);
             return;
         }
         self.model.edit(|s| {
             s.add_binding(object.name, Target::Object(object.id));
+        });
+    }
+
+    /// An object track group no object is chosen for yet, selected.
+    pub(super) fn new_role(&mut self) {
+        self.model.edit_selecting(|s| {
+            let id = s.add_role("Role");
+            Some(Selection {
+                bindings: [id].into(),
+                ..Selection::default()
+            })
         });
     }
 
@@ -219,6 +231,26 @@ impl SequencerEditor {
                 }))
                 .child(TextInput::new(&search).xsmall())
                 .child(pick_selection)
+                .child(
+                    h_flex()
+                        .id("seq-new-role")
+                        .h(px(ROW))
+                        .w_full()
+                        .px_2()
+                        .gap_2()
+                        .items_center()
+                        .flex_shrink_0()
+                        .rounded(px(4.))
+                        .text_xs()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme.secondary))
+                        .child(ui::Icon::new(IconName::Plus).xsmall())
+                        .child("New role (filled when it is played)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.new_role();
+                            this.close_object_menu(window, cx);
+                        })),
+                )
                 .child(div().h(px(1.)).w_full().flex_shrink_0().bg(theme.border))
                 .child(list)
                 .when(count == 0, |d| {

@@ -10,7 +10,7 @@ use pulsar_scenedb::{Entity, World};
 use pulsar_world_registry::SystemContext;
 use sequencer_format::Sequence;
 
-use crate::component::SequencePlayerComponent;
+use crate::component::{RoleBinding, SequencePlayerComponent};
 use crate::director::{Director, Notice, PlayId, PlayOptions, Signal};
 use crate::world::{PropertyCache, WorldStage};
 
@@ -165,7 +165,7 @@ pub fn run(cx: &mut SystemContext<'_>) {
 
 /// Start the sequence of each `play_on_start` player that has not played yet.
 fn start_players(world: &mut World) {
-    let players: Vec<(Entity, String)> = world
+    let players: Vec<(Entity, String, Vec<RoleBinding>)> = world
         .query::<&SequencePlayerComponent>()
         .filter(|(entity, p)| {
             p.play_on_start
@@ -173,18 +173,23 @@ fn start_players(world: &mut World) {
                 && !p.sequence.is_empty()
                 && pulsar_scene_model::attachments::is_enabled(world, *entity)
         })
-        .map(|(entity, p)| (entity, p.sequence.to_string()))
+        .map(|(entity, p)| (entity, p.sequence.to_string(), p.roles.clone()))
         .collect();
     let started: Vec<Entity> = with_playback(world, |playback| {
         players
             .into_iter()
-            .filter(|(entity, path)| {
+            .filter(|(entity, path, roles)| {
                 // One attempt a session; only a play that began is saved.
                 if !playback.tried.insert(*entity) {
                     return false;
                 }
                 let options = PlayOptions {
                     owner: Some(entity.bits()),
+                    bindings: roles
+                        .iter()
+                        .filter(|r| !r.role.is_empty() && !r.object.is_empty())
+                        .map(|r| (r.role.clone(), r.object.clone()))
+                        .collect(),
                     ..PlayOptions::default()
                 };
                 playback
@@ -192,7 +197,7 @@ fn start_players(world: &mut World) {
                     .inspect_err(|error| tracing::warn!("sequencer: {error}"))
                     .is_ok()
             })
-            .map(|(entity, _)| entity)
+            .map(|(entity, ..)| entity)
             .collect()
     });
     for entity in started {
@@ -263,5 +268,19 @@ mod tests {
         let json = serde_json::to_value(&played).unwrap();
         let loaded: SequencePlayerComponent = serde_json::from_value(json).unwrap();
         assert!(loaded.started);
+    }
+
+    #[test]
+    fn a_players_roles_name_objects_and_are_saved_with_it() {
+        let player = SequencePlayerComponent {
+            roles: vec![RoleBinding {
+                role: "Hero".into(),
+                object: "Knight".into(),
+            }],
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&player).unwrap();
+        let loaded: SequencePlayerComponent = serde_json::from_value(json).unwrap();
+        assert_eq!(loaded.roles, player.roles);
     }
 }

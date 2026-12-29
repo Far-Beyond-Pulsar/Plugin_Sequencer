@@ -9,6 +9,8 @@ struct Fake {
     values: BTreeMap<PropertyRef, Value>,
     calls: Vec<String>,
     view: Option<String>,
+    /// Whether the object `gone` has turned up.
+    arrived: bool,
 }
 
 fn door() -> PropertyRef {
@@ -32,8 +34,11 @@ impl Fake {
 }
 
 impl Stage for Fake {
-    fn exists(&self, object: &str) -> bool {
-        object != "gone"
+    fn resolve(&self, object: &str) -> Option<String> {
+        match object {
+            "gone" => self.arrived.then(|| "door".into()),
+            object => Some(object.into()),
+        }
     }
     fn read(&self, property: &PropertyRef) -> Option<Value> {
         self.values.get(property).cloned()
@@ -226,6 +231,24 @@ fn a_missing_binding_skips_its_tracks_and_a_role_can_be_filled() {
     d.play(seq, options, "test").unwrap();
     run(&mut d, &mut s, 0.0);
     assert_eq!(s.angle(), 0.0);
+}
+
+#[test]
+fn an_absent_actor_is_bound_when_it_turns_up() {
+    let (mut d, mut s) = (Director::default(), Fake::new());
+    play(
+        &mut d,
+        sequence("a", 80.0, |q| {
+            q.bindings[0].target = Target::Object("gone".into())
+        }),
+    );
+    run(&mut d, &mut s, 0.0);
+    run(&mut d, &mut s, 1.0);
+    assert_eq!(s.angle(), 5.0);
+    assert_eq!(d.take_notices().len(), 1, "warned once");
+    s.arrived = true;
+    run(&mut d, &mut s, 1.0);
+    assert_eq!(s.angle(), 40.0);
 }
 
 #[test]
