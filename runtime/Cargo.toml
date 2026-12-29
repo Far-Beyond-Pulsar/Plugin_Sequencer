@@ -7,8 +7,6 @@ license = "MPL-2.0"
 description = "Playing sequences (pulsar.sequencer): the director, its binding to the world, the player component and script functions. What a game links"
 
 [features]
-default = ["gpu"]
-gpu = []
 # The sequence picker of the player component's property.
 editor = ["dep:gpui-ce", "dep:ui_common", "pulsar_reflection/prims-gpui"]
 
@@ -45,8 +43,6 @@ inventory = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-wgpu = { workspace = true }
-bytemuck = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 engine_backend = { workspace = true }
