@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pulsar_reflection::{PropertyMetadata, REGISTRY};
+use pulsar_reflection::PropertyMetadata;
 use pulsar_scene_model::{Name, SceneWorldExt, Transform, TransformValue, ViewOverride};
-use pulsar_scenedb::{Entity, World};
+use pulsar_scenedb::{ComponentMethod, Entity, World};
+use pulsar_script_vm::{call_command_method, command_methods};
 use pulsar_world_registry::instances::resolve_instance;
 use pulsar_world_registry::{any_to_json, json_to_any, WorldComponentRegistration};
 use sequencer_format::{Value, TRANSFORM};
@@ -26,6 +27,13 @@ pub struct WorldStage<'a> {
 
 /// A bound component: the entity holding it and its class.
 type Bound = (Entity, &'static WorldComponentRegistration);
+
+/// What an event track can call on a component of `class`.
+pub fn event_methods(class: &str) -> impl Iterator<Item = ComponentMethod> {
+    pulsar_world_registry::component_id_for_class(class)
+        .into_iter()
+        .flat_map(command_methods)
+}
 
 fn component(world: &World, object: &str, class: &str) -> Result<Bound, String> {
     let entity = world.entity_for(object).ok_or("the object is gone")?;
@@ -167,17 +175,12 @@ impl Stage for WorldStage<'_> {
 
     fn call(&mut self, object: &str, class: &str, method: &str) -> Result<(), String> {
         let (instance, registration) = component(self.world, object, class)?;
-        let method = REGISTRY
-            .get_methods(class)
-            .unwrap_or_default()
-            .into_iter()
-            .find(|m| m.name == method && m.params.is_empty())
-            .ok_or_else(|| format!("no method `{method}` without parameters"))?;
-        let mut guard = (registration.get_as_engine_class_mut)(self.world, instance)
-            .ok_or("the component has no value")?;
-        (method.caller)(&mut *guard, Vec::new());
-        (registration.property_written)(&mut *guard, None);
-        Ok(())
+        call_command_method(
+            self.world,
+            instance,
+            (registration.component_type)(),
+            method,
+        )
     }
 
     fn set_view_weight(&mut self, weight: f32) {
@@ -253,5 +256,78 @@ impl Stage for WorldStage<'_> {
         if let Some(entity) = object.and_then(|id| self.world.entity_for(id)) {
             self.world.insert(entity, ViewOverride::default());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use engine_class_derive::{engine_class, register_world_component};
+    use pulsar_scene_model::attachments::NewInstance;
+    use pulsar_scene_model::SpawnObject;
+    use pulsar_world_registry::{attach_component, ComponentPayload};
+
+    use super::*;
+
+    #[engine_class(category = "Test", default, clone, debug, serialize, deserialize)]
+    pub struct Bell {
+        #[property]
+        pub rings: i32,
+    }
+
+    #[register_world_component]
+    impl Bell {}
+
+    #[pulsar_scenedb::component_methods]
+    impl Bell {
+        #[reflect_method]
+        fn ring(&mut self) {
+            self.rings += 1;
+        }
+
+        #[world_method]
+        fn toll(world: &mut World, entity: Entity) -> Result<(), String> {
+            world.get_mut::<Bell>(entity).ok_or("no bell")?.rings += 10;
+            Ok(())
+        }
+
+        /// Takes an argument, so no event track can call it.
+        #[reflect_method]
+        fn ring_times(&mut self, times: i32) {
+            self.rings += times;
+        }
+
+        /// Returns a value, so it is not an event.
+        #[reflect_method]
+        fn count(&self) -> i32 {
+            self.rings
+        }
+    }
+
+    #[test]
+    fn event_tracks_list_and_call_component_methods() {
+        let mut world = World::new();
+        let object = world
+            .spawn_object(SpawnObject::new("Bell").with_id("bell"))
+            .unwrap();
+        let instance = attach_component(
+            &mut world,
+            object,
+            NewInstance::new("Bell"),
+            ComponentPayload::Value(Box::new(Bell::default())),
+        )
+        .unwrap();
+
+        let names: Vec<_> = event_methods("Bell").map(|m| m.info().name).collect();
+        assert_eq!(names, ["ring", "toll"]);
+
+        let mut cache = PropertyCache::default();
+        let mut stage = WorldStage {
+            world: &mut world,
+            cache: &mut cache,
+        };
+        stage.call("bell", "Bell", "ring").unwrap();
+        stage.call("bell", "Bell", "toll").unwrap();
+        assert!(stage.call("bell", "Bell", "ring_times").is_err());
+        assert_eq!(world.get::<Bell>(instance).unwrap().rings, 11);
     }
 }
