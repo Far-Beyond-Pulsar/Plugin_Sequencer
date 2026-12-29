@@ -50,6 +50,7 @@ fn engine(scene: &SharedScene) -> Arc<Mutex<GpuRenderer>> {
 }
 
 fn runtime(
+    origin: &'static str,
     label: &str,
     priority: i32,
     mode: UpdateMode,
@@ -58,7 +59,7 @@ fn runtime(
     render_runtimes::global().create(
         RuntimeDescription {
             label: label.into(),
-            origin: pulsar_plugins::origin!(),
+            origin,
             scene_label: "level".into(),
             priority,
             mode,
@@ -147,8 +148,9 @@ struct Bank {
     job: Option<Job>,
 }
 
-#[derive(Default)]
 pub struct Monitors {
+    /// The package the renderers belong to: the plugin's root crate.
+    origin: &'static str,
     program: Option<Program>,
     bank: Option<Bank>,
     visible: bool,
@@ -163,6 +165,19 @@ pub struct Monitors {
 }
 
 impl Monitors {
+    pub fn new(origin: &'static str) -> Self {
+        Self {
+            origin,
+            program: None,
+            bank: None,
+            visible: false,
+            tiles: HashMap::default(),
+            film: BTreeMap::new(),
+            pipeline: None,
+            retired: Vec::new(),
+        }
+    }
+
     /// The surface the program monitor draws into, made on first use.
     pub fn program(
         &mut self,
@@ -187,7 +202,13 @@ impl Monitors {
             let engine = engine(scene);
             let mailbox = mailbox(&engine)?;
             mailbox.set_render_pipeline(self.pipeline.clone());
-            let runtime = runtime("Sequencer program", 4, UpdateMode::OnDemand(0), &engine);
+            let runtime = runtime(
+                self.origin,
+                "Sequencer program",
+                4,
+                UpdateMode::OnDemand(0),
+                &engine,
+            );
             let frames = Arc::new(AtomicU64::new(0));
             let refresh = Arc::new(AtomicU32::new(0));
             runtime.set_output(Arc::new(ui_helio_viewport::SurfaceTarget::new(
@@ -322,6 +343,7 @@ impl Monitors {
             };
             mailbox.set_render_pipeline(self.pipeline.clone());
             let runtime = runtime(
+                self.origin,
                 "Sequencer camera stills",
                 0,
                 UpdateMode::OnDemand(0),

@@ -126,7 +126,7 @@ fn task(title: &str) -> TaskDescription {
 }
 
 impl SequencerEditor {
-    pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(path: PathBuf, origin: &'static str, cx: &mut Context<Self>) -> Self {
         let read = path.clone();
         let load = cx.in_task(
             task("Open sequence"),
@@ -159,7 +159,7 @@ impl SequencerEditor {
             canvas: Rc::default(),
             drag: None,
             rows: Rows::default(),
-            monitors: Monitors::default(),
+            monitors: Monitors::new(origin),
             show_monitors: true,
             presenting: false,
             ui_drawn: (Instant::now(), None),
