@@ -1,6 +1,6 @@
 //! The open sequence: edits with undo, the playhead, selection and saving.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -73,9 +73,13 @@ pub struct Model {
     pending: Option<(Arc<Sequence>, Arc<Selection>)>,
     /// The sub-sequence files, as last read.
     nested: Nested,
-    /// The sequence with those copied in, when it has any: what play shows.
-    /// Never saved.
+    /// The sequence with those copied in and solo applied, when either
+    /// changes it: what the preview shows. Never saved.
     flat: Option<Arc<Sequence>>,
+    /// Objects, tracks and folders soloed here. Not saved.
+    pub solo: BTreeSet<Id>,
+    /// The tracks solo silences.
+    pub silenced: Arc<BTreeSet<Id>>,
     revision: u64,
     posed: Option<(u64, Tick)>,
     preview: Preview,
@@ -110,6 +114,8 @@ impl Model {
             pending: None,
             nested: Nested::new(),
             flat: None,
+            solo: BTreeSet::new(),
+            silenced: Arc::default(),
             revision: 0,
             posed: None,
             preview: Preview::default(),
@@ -146,13 +152,43 @@ impl Model {
         self.posed = None;
     }
 
+    /// Solo or unsolo an object, track or folder.
+    pub fn toggle_solo(&mut self, id: Id) {
+        if !self.solo.remove(&id) {
+            self.solo.insert(id);
+        }
+        self.solo_changed();
+    }
+
+    pub fn clear_solo(&mut self) {
+        self.solo.clear();
+        self.solo_changed();
+    }
+
+    fn solo_changed(&mut self) {
+        self.refresh_flat();
+        self.revision += 1;
+        self.posed = None;
+    }
+
     fn refresh_flat(&mut self) {
-        if self.sequence.subsequences.is_empty() {
-            self.flat = None;
+        let sequence = &self.sequence;
+        self.solo.retain(|id| {
+            sequence.track(*id).is_some()
+                || sequence.binding(*id).is_some()
+                || sequence.folder(*id).is_some()
+        });
+        self.silenced = Arc::new(sequence.silenced_by(&self.solo));
+        if sequence.subsequences.is_empty() {
+            self.flat = (!self.solo.is_empty()).then(|| {
+                let mut shown = Sequence::clone(sequence);
+                shown.mute_all_but(&self.solo);
+                Arc::new(shown)
+            });
             return;
         }
         let nested = &self.nested;
-        let (flat, problems) = self.sequence.flatten(&mut |path| {
+        let (mut flat, problems) = self.sequence.flatten(&mut |path| {
             nested
                 .get(path)
                 .cloned()
@@ -161,6 +197,7 @@ impl Model {
         if !problems.is_empty() && !self.loading {
             self.status = format!("Sub-sequence {}", problems.join("; "));
         }
+        flat.mute_all_but(&self.solo);
         self.flat = Some(Arc::new(flat));
     }
 
@@ -500,6 +537,26 @@ mod tests {
         model.commit();
         model.undo();
         assert!(Arc::ptr_eq(&model.sequence, &before));
+    }
+
+    #[test]
+    fn solo_changes_what_is_shown_and_nothing_that_is_saved() {
+        let (mut model, track, _) = keyed();
+        let mut other = 0;
+        model.edit(|s| {
+            let b = s.add_binding("B", Target::Object("b".into()));
+            other = s.add_track(b, TrackData::Events(Vec::new()));
+        });
+        model.dirty = false;
+        let saved = model.sequence.clone();
+        model.toggle_solo(track);
+        assert!(model.shown().track(other).unwrap().muted);
+        assert!(!model.shown().track(track).unwrap().muted);
+        assert!(Arc::ptr_eq(&saved, &model.sequence) && !model.dirty);
+        // Removing what is soloed ends the solo.
+        model.edit(|s| s.remove_track(track));
+        assert!(model.solo.is_empty());
+        assert!(!model.shown().track(other).unwrap().muted);
     }
 
     #[test]

@@ -8,6 +8,7 @@
 mod clipboard;
 mod edit;
 mod eval;
+mod folders;
 mod migrate;
 mod nest;
 mod pose;
@@ -19,6 +20,7 @@ pub use clipboard::{
     Clip, ClipObject, ClipShot, ClipTrack, Onto, Pasted, Picked, CLIP_KIND, CLIP_VERSION,
 };
 pub use eval::{evaluate, PropertyValue};
+pub use folders::{Folder, FOLDER_COLORS};
 pub use nest::MAX_DEPTH;
 pub use pose::{Posed, Values};
 pub use value::Value;
@@ -62,6 +64,9 @@ pub struct Sequence {
     /// Other sequences played inside this one.
     #[serde(default)]
     pub subsequences: Vec<SubSequence>,
+    /// Groups of the track list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Folder>,
     #[serde(default)]
     next_id: Id,
 }
@@ -99,6 +104,9 @@ pub struct Binding {
     pub id: Id,
     pub name: String,
     pub target: Target,
+    /// The folder of the track list it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Id>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -121,6 +129,9 @@ pub struct Track {
     /// tracks of a flattened sub-sequence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<(Tick, Tick)>,
+    /// The folder of its object's tracks it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Id>,
     pub data: TrackData,
 }
 
@@ -212,6 +223,7 @@ impl Sequence {
             shots: Vec::new(),
             markers: Vec::new(),
             subsequences: Vec::new(),
+            folders: Vec::new(),
             level: None,
             next_id: 0,
         }
@@ -246,6 +258,7 @@ impl Sequence {
         }
         self.markers.sort_by_key(|m| m.t);
         self.next_id = self.next_id.max(self.highest_id());
+        self.normalize_folders();
     }
 
     fn highest_id(&self) -> Id {
@@ -260,6 +273,7 @@ impl Sequence {
             .chain(self.shots.iter().map(|s| s.id))
             .chain(self.markers.iter().map(|m| m.id))
             .chain(self.subsequences.iter().map(|s| s.id))
+            .chain(self.folders.iter().map(|f| f.id))
             .chain(keys)
             .max()
             .unwrap_or(0)
@@ -285,6 +299,7 @@ impl Sequence {
             && self.shots.is_empty()
             && self.markers.is_empty()
             && self.subsequences.is_empty()
+            && self.folders.is_empty()
     }
 
     /// Whether the level can no longer be changed.

@@ -12,6 +12,7 @@ impl Sequence {
             id,
             name: name.into(),
             target,
+            folder: None,
         });
         id
     }
@@ -24,6 +25,7 @@ impl Sequence {
             muted: false,
             locked: false,
             window: None,
+            folder: None,
             data,
         });
         id
@@ -49,6 +51,8 @@ impl Sequence {
             .collect();
         self.bindings.retain(|b| !removed.contains(&b.id));
         self.tracks.retain(|t| !removed.contains(&t.binding));
+        self.folders
+            .retain(|f| f.binding.is_none_or(|b| !removed.contains(&b)));
         self.retain_shots(|s| !removed.contains(&s.camera));
     }
 

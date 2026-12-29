@@ -12,6 +12,7 @@ pub enum Kind {
     Binding,
     /// Spans on the timeline: camera cuts.
     Section,
+    Folder,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,6 +21,7 @@ pub struct Selection {
     pub tracks: BTreeSet<Id>,
     pub bindings: BTreeSet<Id>,
     pub sections: BTreeSet<Id>,
+    pub folders: BTreeSet<Id>,
 }
 
 impl Selection {
@@ -28,6 +30,7 @@ impl Selection {
             && self.tracks.is_empty()
             && self.bindings.is_empty()
             && self.sections.is_empty()
+            && self.folders.is_empty()
     }
 
     /// What the clipboard takes.
@@ -53,6 +56,7 @@ impl Selection {
             } else {
                 made.bindings
             },
+            folders: BTreeSet::new(),
         }
     }
 
@@ -62,6 +66,7 @@ impl Selection {
             Kind::Track => &mut self.tracks,
             Kind::Binding => &mut self.bindings,
             Kind::Section => &mut self.sections,
+            Kind::Folder => &mut self.folders,
         }
     }
 
@@ -120,6 +125,7 @@ impl Selection {
         self.bindings.retain(|id| sequence.binding(*id).is_some());
         self.sections
             .retain(|id| sequence.shots.iter().any(|s| s.id == *id));
+        self.folders.retain(|id| sequence.folder(*id).is_some());
     }
 
     /// The tracks selected themselves or through a key of theirs.

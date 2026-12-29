@@ -70,6 +70,8 @@ impl Sequence {
             let mut track = track.clone();
             track.id = self.alloc_id();
             track.binding = binding;
+            // Folders are the child's own.
+            track.folder = None;
             let (lo, hi) = track.window.unwrap_or((0, child.duration));
             track.window = Some(((lo + from).min(to), (hi + from).min(to)));
             match &mut track.data {

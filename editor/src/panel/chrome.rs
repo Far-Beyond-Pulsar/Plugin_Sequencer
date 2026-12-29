@@ -620,7 +620,8 @@ impl SequencerEditor {
         let only_shot = (selected.sections.len() == 1
             && selected.keys.is_empty()
             && selected.tracks.is_empty()
-            && selected.bindings.is_empty())
+            && selected.bindings.is_empty()
+            && selected.folders.is_empty())
         .then(|| {
             sequence
                 .shots
@@ -684,7 +685,8 @@ impl SequencerEditor {
             body = body
                 .children(count(selected.sections.len(), "cut"))
                 .children(count(selected.tracks.len(), "track"))
-                .children(count(selected.bindings.len(), "object"));
+                .children(count(selected.bindings.len(), "object"))
+                .children(count(selected.folders.len(), "folder"));
             if !selected.keys.is_empty() {
                 let mut shapes = h_flex().gap_1();
                 for (id, label, interp) in [
@@ -720,6 +722,7 @@ impl SequencerEditor {
                     "1-9  cut to camera",
                     "↑ ↓  previous / next cut",
                     "Ctrl+C X V  copy, cut, paste",
+                    "Ctrl+G  new folder    F2  rename",
                     "Ctrl+D  duplicate, Alt-drag copies",
                     "S  split cut    M  marker",
                     "C  curves    N  snap    F  fit",

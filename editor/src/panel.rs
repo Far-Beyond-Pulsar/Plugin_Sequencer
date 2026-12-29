@@ -65,8 +65,9 @@ enum Drag {
     },
     /// Dragging rows of the track list onto another row.
     Rows {
-        tracks: BTreeSet<Id>,
-        /// Alt: copies go there.
+        /// The objects, tracks and folders dragged.
+        ids: BTreeSet<Id>,
+        /// Alt: copies of the tracks go there.
         copy: bool,
     },
     /// Scrubbing a property's value beside its name.
@@ -128,6 +129,8 @@ pub struct SequencerEditor {
     /// Which bindings' objects carry a camera, as of the last look.
     cameras: HashMap<Id, bool>,
     search: Option<(Entity<InputState>, Subscription)>,
+    /// The folder whose name is being typed.
+    rename: Option<(Id, Entity<InputState>, Subscription)>,
     object_menu: Option<objects::ObjectMenu>,
     /// The level list, while it is open.
     picker: Option<(Entity<AssetPicker>, Subscription)>,
@@ -220,6 +223,7 @@ impl SequencerEditor {
             ui_drawn: (Instant::now(), None),
             cameras: HashMap::new(),
             search: None,
+            rename: None,
             picker: None,
             object_menu: None,
             last_frame: None,

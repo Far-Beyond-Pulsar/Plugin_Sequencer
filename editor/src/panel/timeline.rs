@@ -3,7 +3,7 @@
 //! surface of their own ([`ui_gpu_canvas`]), so panning and zooming redraw
 //! only that and nothing of the window is laid out or painted again.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -133,6 +133,8 @@ pub(super) struct Scene {
     view: View,
     lanes: Vec<Lane>,
     selected: Arc<Selection>,
+    /// The tracks solo silences.
+    silenced: Arc<BTreeSet<Id>>,
     ranges: Arc<HashMap<Id, (f64, f64)>>,
     time: Tick,
     scroll: f32,
@@ -285,6 +287,15 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w, h): (f32, f
             c.border.opacity(0.6),
         );
         match lane.row {
+            Row::Folder(id) => {
+                let Some(folder) = s.sequence.folder(id) else {
+                    continue;
+                };
+                let color: Hsla = rgb(folder.color).into();
+                let selected = s.selected.folders.contains(&id);
+                let strength = if selected { 0.3 } else { 0.14 };
+                rect(list, ox, top, w, lane.height - 1.0, color.opacity(strength));
+            }
             // The object's keys at a glance, over the span they cover.
             Row::Object(binding) => {
                 let color = binding_color(&s.sequence, binding);
@@ -311,7 +322,8 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w, h): (f32, f
                 if s.selected.tracks.contains(&id) {
                     rect(list, ox, top, w, lane.height - 1.0, c.info.opacity(0.2));
                 }
-                let dim = if track.muted { 0.35 } else { 1.0 };
+                let quiet = track.muted || s.silenced.contains(&id);
+                let dim = if quiet { 0.35 } else { 1.0 };
                 let key_color = |key: Id| {
                     if s.selected.keys.contains(&key) {
                         c.warning
@@ -659,6 +671,7 @@ impl SequencerEditor {
             sequence,
             view,
             selected: self.model.selection.clone(),
+            silenced: self.model.silenced.clone(),
             ranges,
             time: self.model.time,
             scroll: self.scroll,

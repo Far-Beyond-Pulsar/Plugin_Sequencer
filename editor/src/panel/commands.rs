@@ -1,5 +1,7 @@
 //! What the buttons and shortcuts do to the sequence.
 
+use std::collections::BTreeSet;
+
 use gpui::{App, ClipboardItem};
 use sequencer_format::{evaluate, Clip, EventKey, Id, Interp, Onto, Tick, TrackData, Value};
 use sequencer_runtime::director::PropertyRef;
@@ -64,6 +66,7 @@ impl SequencerEditor {
             s.delete_shots(&selected.sections);
             s.remove_tracks(&selected.tracks);
             s.remove_bindings(&selected.bindings);
+            s.remove_folders(&selected.folders);
         });
     }
 
@@ -140,6 +143,75 @@ impl SequencerEditor {
             .map_or(0, |(_, end)| end);
         self.model.select(|s| *s = Selection::default());
         self.paste_clip(&clip, at);
+    }
+
+    /// A new folder around the selected objects, or around the selected
+    /// tracks of one object, or inside the selected folder; empty with none of
+    /// those.
+    pub(super) fn new_folder(&mut self) {
+        let selected = self.model.selection.clone();
+        let sequence = &self.model.sequence;
+        let tracks: Vec<_> = selected
+            .tracks
+            .iter()
+            .filter_map(|id| sequence.track(*id))
+            .collect();
+        let binding = tracks
+            .first()
+            .map(|t| t.binding)
+            .filter(|b| selected.bindings.is_empty() && tracks.iter().all(|t| t.binding == *b));
+        // Beside what goes in: the folder they share.
+        let shared = |folders: Vec<Option<Id>>| {
+            let first = folders.first().copied().flatten();
+            first.filter(|f| folders.iter().all(|other| *other == Some(*f)))
+        };
+        let inside: BTreeSet<Id> = match binding {
+            Some(_) => selected.tracks.clone(),
+            None => selected.bindings.clone(),
+        };
+        let parent = if inside.is_empty() {
+            selected.folders.first().copied()
+        } else if binding.is_some() {
+            shared(tracks.iter().map(|t| t.folder).collect())
+        } else {
+            shared(
+                inside
+                    .iter()
+                    .filter_map(|id| sequence.binding(*id))
+                    .map(|b| b.folder)
+                    .collect(),
+            )
+        };
+        let name = format!("Folder {}", sequence.folders.len() + 1);
+        let mut made = 0;
+        self.model.edit_selecting(|s| {
+            made = s.add_folder(name, parent, binding);
+            s.move_to_folder(&inside, Some(made));
+            Some(Selection {
+                folders: [made].into(),
+                ..Selection::default()
+            })
+        });
+        if let Some(parent) = parent {
+            self.rows.collapsed.remove(&parent);
+        }
+        if let Some(binding) = binding {
+            self.rows.collapsed.remove(&binding);
+        }
+    }
+
+    pub(super) fn move_selection_to(&mut self, folder: Option<Id>) {
+        let selected = self.model.selection.clone();
+        let ids = selected
+            .bindings
+            .iter()
+            .chain(&selected.tracks)
+            .chain(&selected.folders)
+            .copied()
+            .collect();
+        self.model.edit(|s| {
+            s.move_to_folder(&ids, folder);
+        });
     }
 
     pub(super) fn set_interp(&mut self, interp: Interp) {

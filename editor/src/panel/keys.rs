@@ -44,6 +44,10 @@ actions!(
         PasteClipboard,
         /// Duplicate the selected keys, cuts and tracks.
         DuplicateSelection,
+        /// Put the selected objects or tracks in a new folder.
+        NewFolder,
+        /// Rename the selected folder.
+        RenameSelection,
         /// Select every key.
         SelectAll,
         /// Select nothing.
@@ -99,6 +103,8 @@ fn default_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-x", CutSelection, at),
         KeyBinding::new("secondary-v", PasteClipboard, at),
         KeyBinding::new("secondary-d", DuplicateSelection, at),
+        KeyBinding::new("secondary-g", NewFolder, at),
+        KeyBinding::new("f2", RenameSelection, at),
         KeyBinding::new("secondary-a", SelectAll, at),
         KeyBinding::new("escape", ClearSelection, at),
         KeyBinding::new("s", SplitCut, at),
@@ -186,6 +192,13 @@ impl SequencerEditor {
             t.end_drag();
             t.duplicate_selection();
         });
+        let panel = on::<NewFolder>(panel, cx, |t, _| t.new_folder());
+        let panel = panel.on_action(cx.listener(|editor, _: &RenameSelection, window, cx| {
+            if let Some(folder) = editor.model.selection.folders.first().copied() {
+                editor.start_rename(folder, window, cx);
+                cx.notify();
+            }
+        }));
         let panel = on::<SelectAll>(panel, cx, |t, _| {
             let all = Selection::all_keys(&t.model.sequence);
             t.model.select(|s| *s = all);

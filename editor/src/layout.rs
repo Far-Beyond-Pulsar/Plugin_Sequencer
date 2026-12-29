@@ -78,6 +78,7 @@ impl View {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    Folder(Id),
     Object(Id),
     Track(Id),
 }
@@ -88,6 +89,8 @@ pub struct Lane {
     pub row: Row,
     pub top: f32,
     pub height: f32,
+    /// How many folders and objects the row is inside.
+    pub depth: u8,
 }
 
 /// The part of `items`, sorted by `time`, that is within `span`.
@@ -123,39 +126,103 @@ pub fn track_name(data: &TrackData) -> String {
     }
 }
 
-/// The rows in order.
+/// The rows in order: at each level the folders, then what is in none.
 pub fn lanes(sequence: &Sequence, rows: &Rows) -> Vec<Lane> {
-    let mut lanes = Vec::new();
-    let mut top = 0.0;
-    let mut push = |row, height| {
-        lanes.push(Lane { row, top, height });
-        top += height;
+    let mut walk = Walk {
+        sequence,
+        rows,
+        filter: rows.filter.to_lowercase(),
+        lanes: Vec::new(),
+        top: 0.0,
     };
-    let filter = rows.filter.to_lowercase();
-    for binding in &sequence.bindings {
-        let named = binding.name.to_lowercase().contains(&filter);
-        let tracks: Vec<_> = sequence
-            .tracks
-            .iter()
-            .filter(|t| t.binding == binding.id)
-            .filter(|t| named || track_name(&t.data).to_lowercase().contains(&filter))
-            .collect();
-        if !named && tracks.is_empty() {
-            continue;
-        }
-        push(Row::Object(binding.id), ROW_HEIGHT);
-        if rows.collapsed.contains(&binding.id) && filter.is_empty() {
-            continue;
-        }
-        for track in tracks {
-            let curve = rows.curves.contains(&track.id) && has_numbers(&track.data);
-            push(
-                Row::Track(track.id),
-                if curve { CURVE_HEIGHT } else { ROW_HEIGHT },
-            );
+    walk.level(None, None, 0, false);
+    walk.lanes
+}
+
+struct Walk<'a> {
+    sequence: &'a Sequence,
+    rows: &'a Rows,
+    filter: String,
+    lanes: Vec<Lane>,
+    top: f32,
+}
+
+impl Walk<'_> {
+    fn push(&mut self, row: Row, height: f32, depth: u8) {
+        self.lanes.push(Lane {
+            row,
+            top: self.top,
+            height,
+            depth,
+        });
+        self.top += height;
+    }
+
+    /// Whether what `id` holds is shown. A search opens everything.
+    fn open(&self, id: Id) -> bool {
+        !self.filter.is_empty() || !self.rows.collapsed.contains(&id)
+    }
+
+    /// Add a row and what `inside` adds below it. The row is dropped again
+    /// when neither it (`named`) nor anything inside matches the search.
+    fn group(&mut self, row: Row, id: Id, depth: u8, named: bool, inside: impl FnOnce(&mut Self)) {
+        let (rows, top) = (self.lanes.len(), self.top);
+        self.push(row, ROW_HEIGHT, depth);
+        inside(self);
+        if !named && self.lanes.len() == rows + 1 {
+            self.lanes.truncate(rows);
+            self.top = top;
+        } else if !self.open(id) {
+            self.lanes.truncate(rows + 1);
+            self.top = top + ROW_HEIGHT;
         }
     }
-    lanes
+
+    fn matches(&self, name: &str) -> bool {
+        name.to_lowercase().contains(&self.filter)
+    }
+
+    /// The contents of folder `parent` of object `binding`'s list, or of the
+    /// whole list. `all` once a name above matched the search.
+    fn level(&mut self, binding: Option<Id>, parent: Option<Id>, depth: u8, all: bool) {
+        let sequence = self.sequence;
+        for folder in &sequence.folders {
+            if folder.binding != binding || folder.parent != parent {
+                continue;
+            }
+            let named = all || (!self.filter.is_empty() && self.matches(&folder.name));
+            let shown = named || self.filter.is_empty();
+            self.group(Row::Folder(folder.id), folder.id, depth, shown, |walk| {
+                walk.level(binding, Some(folder.id), depth.saturating_add(1), named);
+            });
+        }
+        match binding {
+            Some(binding) => {
+                for track in &sequence.tracks {
+                    if track.binding != binding || track.folder != parent {
+                        continue;
+                    }
+                    if !all && !self.matches(&track_name(&track.data)) {
+                        continue;
+                    }
+                    let curve = self.rows.curves.contains(&track.id) && has_numbers(&track.data);
+                    let height = if curve { CURVE_HEIGHT } else { ROW_HEIGHT };
+                    self.push(Row::Track(track.id), height, depth);
+                }
+            }
+            None => {
+                for found in &sequence.bindings {
+                    if found.folder != parent {
+                        continue;
+                    }
+                    let named = all || self.matches(&found.name);
+                    self.group(Row::Object(found.id), found.id, depth, named, |walk| {
+                        walk.level(Some(found.id), None, depth.saturating_add(1), named);
+                    });
+                }
+            }
+        }
+    }
 }
 
 /// Whether a track has values a curve can show.
@@ -243,6 +310,7 @@ pub fn points(
     let at = |(id, t): (Id, Tick)| (id, None, view.x(t), y);
     let track = match lane.row {
         Row::Track(track) => track,
+        Row::Folder(_) => return Vec::new(),
         // An object's row gathers the keys of all its tracks.
         Row::Object(binding) => {
             return sequence
@@ -418,6 +486,7 @@ mod tests {
                 row,
                 top: 0.0,
                 height: ROW_HEIGHT,
+                depth: 0,
             };
             points(&seq, view, lane, None, (150.0, 450.0)).len()
         };
@@ -432,6 +501,45 @@ mod tests {
         let before = view.tick(300.0);
         view.zoom(2.0, 300.0);
         assert!((view.tick(300.0) - before).abs() <= 1);
+    }
+
+    #[test]
+    fn folders_nest_fold_and_follow_the_search() {
+        let mut seq = Sequence::new("t");
+        let a = seq.add_binding("Hero", Target::Object("a".into()));
+        let b = seq.add_binding("Lamp", Target::Object("b".into()));
+        let folder = seq.add_folder("Cast", None, None);
+        let inner = seq.add_folder("Sound", None, Some(a));
+        let track = seq.add_track(a, TrackData::Events(Vec::new()));
+        seq.move_to_folder(&[a].into(), Some(folder));
+        seq.move_to_folder(&[track].into(), Some(inner));
+        let shown = |rows: &Rows| {
+            lanes(&seq, rows)
+                .into_iter()
+                .map(|l| (l.row, l.depth))
+                .collect::<Vec<_>>()
+        };
+        let mut rows = Rows::default();
+        assert_eq!(
+            shown(&rows),
+            [
+                (Row::Folder(folder), 0),
+                (Row::Object(a), 1),
+                (Row::Folder(inner), 2),
+                (Row::Track(track), 3),
+                (Row::Object(b), 0),
+            ]
+        );
+        rows.collapsed.insert(folder);
+        assert_eq!(
+            shown(&rows),
+            [(Row::Folder(folder), 0), (Row::Object(b), 0)]
+        );
+        rows.filter = "lamp".into();
+        assert_eq!(shown(&rows), [(Row::Object(b), 0)]);
+        // A folder's name shows what it holds.
+        rows.filter = "cast".into();
+        assert_eq!(shown(&rows).len(), 4);
     }
 
     #[test]
