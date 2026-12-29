@@ -1,6 +1,7 @@
 //! Running a render queue: each entry becomes a movie job, and a render
-//! process (the project's game, `--render-movie`) makes it, watched by one
-//! editor task that shows its progress and can stop it.
+//! process (this program again, `--render-movie`, so that nothing is compiled)
+//! makes it, watched by one editor task that shows its progress and can stop
+//! it.
 //!
 //! The job file is written into the entry's output folder, so a render can be
 //! run again by hand. One queue renders at a time.
@@ -210,12 +211,6 @@ fn report(ctx: &TaskContext, index: usize, count: usize, within: f32, line: Stri
 }
 
 fn run(ctx: &TaskContext, project: &Path, entries: &[RenderEntry]) -> Result<(), String> {
-    ctx.set_phase("Preparing the project");
-    report(ctx, 0, entries.len(), 0.0, "Preparing the project".into());
-    let synced = pulsar_project::sync(project).map_err(|e| e.to_string())?;
-    for problem in &synced.problems {
-        ctx.warn(problem);
-    }
     for (index, entry) in entries.iter().enumerate() {
         if stopping(ctx) {
             break;
@@ -228,7 +223,7 @@ fn run(ctx: &TaskContext, project: &Path, entries: &[RenderEntry]) -> Result<(),
             index,
             entries.len(),
             0.0,
-            format!("{name}: building the game"),
+            format!("{name}: starting"),
         );
         render(ctx, project, &job, (index, entries.len()), &name)?;
         if !stopping(ctx) {
@@ -239,15 +234,19 @@ fn run(ctx: &TaskContext, project: &Path, entries: &[RenderEntry]) -> Result<(),
     Ok(())
 }
 
-/// The command that runs the project's game as a render process.
-fn command(project: &Path, job: &Path) -> Command {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut command = Command::new(cargo);
+/// The command that runs this program as a render process over the project.
+/// The editor has every plugin and the script VM in it already, so there is
+/// nothing to build.
+fn command(project: &Path, job: &Path) -> Result<Command, String> {
+    let program =
+        std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
+    let mut command = Command::new(program);
     command
-        .args(["run", "--release", "--", "--render-movie"])
+        .arg("--render-movie")
         .arg(job)
         .current_dir(project)
         .env("RUST_BACKTRACE", "1")
+        .env(pulsar_content::PROJECT_ROOT_ENV, project)
         // As Build & Run does: the game reads the project's loose content.
         .env(pulsar_content::EDITOR_RUN_ENV, "1")
         .env(
@@ -266,7 +265,7 @@ fn command(project: &Path, job: &Path) -> Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    command
+    Ok(command)
 }
 
 /// Send each line of `pipe` to `lines`, from a thread of its own.
@@ -296,9 +295,9 @@ fn render(
     (index, count): (usize, usize),
     name: &str,
 ) -> Result<(), String> {
-    let mut child: Child = command(project, job)
+    let mut child: Child = command(project, job)?
         .spawn()
-        .map_err(|e| format!("cannot start cargo: {e}"))?;
+        .map_err(|e| format!("cannot start the render process: {e}"))?;
     let (send, lines) = channel();
     if let Some(out) = child.stdout.take() {
         read_lines("sequencer-render-out", out, send.clone());
@@ -342,13 +341,6 @@ fn render(
             }
             Some(Progress::Failed { message }) => failed = Some(message),
             None => {
-                // The build's lines say what takes the time before the game
-                // starts.
-                let step = line.trim_start();
-                if step.starts_with("Compiling ") || step.starts_with("Linking ") {
-                    ctx.report_progress(index as f32 / count as f32, step.to_owned());
-                    update(|status| status.line = format!("{name}: {step}"));
-                }
                 if kept.len() == KEPT_LINES {
                     kept.pop_front();
                 }
