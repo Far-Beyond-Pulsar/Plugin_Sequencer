@@ -6,7 +6,10 @@
 
 mod cameras;
 mod chrome;
+mod clips;
 mod commands;
+mod curves;
+mod dissolve;
 mod dock;
 mod document;
 mod keys;
@@ -14,10 +17,14 @@ pub(crate) mod mcp;
 mod objects;
 mod playback;
 mod pointer;
+mod record;
+mod render_queue;
 mod roles;
 mod side;
+mod span_details;
 mod subsequences;
 mod timeline;
+mod world;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -48,6 +55,8 @@ use crate::selection::Selection;
 /// passed over are not replaced.
 enum Drag {
     Scrub,
+    /// A clip or subtitle: moving, trimming, slipping or fading.
+    Span(clips::SpanDrag),
     Keys {
         grabbed: Tick,
         before: Arc<Sequence>,
@@ -91,6 +100,10 @@ enum Drag {
     Cut {
         index: usize,
     },
+    /// The handle that ends shot `index`'s dissolve.
+    Dissolve {
+        index: usize,
+    },
     /// A handle beside the selected keys, scaling their times.
     Retime {
         /// The time kept, and the one under the handle.
@@ -130,6 +143,12 @@ pub struct SequencerEditor {
     /// The GPU surface the lanes are drawn into.
     canvas: Rc<RefCell<GpuCanvas>>,
     drag: Option<Drag>,
+    /// Auto-key, the armed objects and the take running.
+    record: record::RecordState,
+    /// The Render Queue panel's state.
+    render: render_queue::RenderState,
+    /// The curve editor panel's state.
+    curves: curves::Curves,
     rows: Rows,
     monitors: Monitors,
     /// The dock the panels are in, made on the first render.
@@ -153,6 +172,8 @@ pub struct SequencerEditor {
     search: Option<(Entity<InputState>, Subscription)>,
     /// The folder whose name is being typed.
     rename: Option<(Id, Entity<InputState>, Subscription)>,
+    /// The subtitle, marker or option text being typed in the inspector.
+    span_input: Option<span_details::SpanInput>,
     object_menu: Option<objects::ObjectMenu>,
     /// The level list, while it is open.
     picker: Option<(Entity<AssetPicker>, Subscription)>,
@@ -214,7 +235,11 @@ impl SequencerEditor {
                 .timer(Duration::from_millis(40))
                 .await;
             if editor
-                .update(cx, |editor, cx| editor.tick_monitors(cx))
+                .update(cx, |editor, cx| {
+                    editor.tick_render(cx);
+                    editor.tick_record(cx);
+                    editor.tick_monitors(cx)
+                })
                 .is_err()
             {
                 break;
@@ -233,6 +258,9 @@ impl SequencerEditor {
             ranges: Default::default(),
             canvas: Rc::default(),
             drag: None,
+            record: Default::default(),
+            render: Default::default(),
+            curves: Default::default(),
             rows: Rows::default(),
             monitors: Monitors::default(),
             workspace: None,
@@ -247,6 +275,7 @@ impl SequencerEditor {
             cameras: HashMap::new(),
             search: None,
             rename: None,
+            span_input: None,
             picker: None,
             object_menu: None,
             last_frame: None,
@@ -318,7 +347,7 @@ impl Render for SequencerEditor {
         self.ui_drawn = (Instant::now(), self.program_camera());
         self.model.pose();
         // The viewport answers on its next frame.
-        if self.model.waiting_for_viewport() {
+        if self.model.waiting_for_viewport() || self.model.waiting_for_spawns() {
             window.request_animation_frame();
         }
         self.monitors.free_retired(window);

@@ -47,6 +47,8 @@ pub struct ClipShot {
     pub at: Tick,
     pub length: Tick,
     pub camera: ClipObject,
+    #[serde(default)]
+    pub dissolve: Tick,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -131,6 +133,8 @@ fn times(data: &TrackData) -> Vec<Tick> {
     match data {
         TrackData::Property { keys, .. } => keys.iter().map(|k| k.t).collect(),
         TrackData::Events(events) => events.iter().map(|e| e.t).collect(),
+        TrackData::Clips { clips, .. } => clips.iter().map(|c| c.start).collect(),
+        TrackData::Subtitles(lines) => lines.iter().map(|l| l.start).collect(),
     }
 }
 
@@ -149,6 +153,13 @@ fn filtered(data: &TrackData, keep: impl Fn(Id) -> bool) -> TrackData {
         TrackData::Events(events) => {
             TrackData::Events(events.iter().filter(|e| keep(e.id)).cloned().collect())
         }
+        TrackData::Clips { driver, clips } => TrackData::Clips {
+            driver: driver.clone(),
+            clips: clips.iter().filter(|c| keep(c.id)).cloned().collect(),
+        },
+        TrackData::Subtitles(lines) => {
+            TrackData::Subtitles(lines.iter().filter(|l| keep(l.id)).cloned().collect())
+        }
     }
 }
 
@@ -156,6 +167,18 @@ fn shift(data: &mut TrackData, by: Tick) {
     match data {
         TrackData::Property { keys, .. } => keys.iter_mut().for_each(|k| k.t += by),
         TrackData::Events(events) => events.iter_mut().for_each(|e| e.t += by),
+        TrackData::Clips { clips, .. } => clips.iter_mut().for_each(|c| c.start += by),
+        TrackData::Subtitles(lines) => lines.iter_mut().for_each(|l| l.start += by),
+    }
+}
+
+/// What a clip calls the world, which has no binding of its own.
+fn world_object() -> ClipObject {
+    ClipObject {
+        name: crate::WORLD.into(),
+        target: Target::Role {
+            default: Some(crate::WORLD.into()),
+        },
     }
 }
 
@@ -178,6 +201,8 @@ fn same_target(a: &TrackData, b: &TrackData) -> bool {
             (Some(a), Some(b)) => a.component == b.component && a.method == b.method,
             _ => true,
         },
+        (TrackData::Clips { driver: a, .. }, TrackData::Clips { driver: b, .. }) => a == b,
+        (TrackData::Subtitles(_), TrackData::Subtitles(_)) => true,
         _ => false,
     }
 }
@@ -186,6 +211,8 @@ fn same_target(a: &TrackData, b: &TrackData) -> bool {
 fn takes(onto: &TrackData, from: &TrackData) -> bool {
     match (onto, from) {
         (TrackData::Events(_), TrackData::Events(_)) => true,
+        (TrackData::Clips { driver: a, .. }, TrackData::Clips { driver: b, .. }) => a == b,
+        (TrackData::Subtitles(_), TrackData::Subtitles(_)) => true,
         (TrackData::Property { keys: a, .. }, TrackData::Property { keys: b, .. }) => {
             match (a.first(), b.first()) {
                 (Some(a), Some(b)) => {
@@ -201,6 +228,9 @@ fn takes(onto: &TrackData, from: &TrackData) -> bool {
 
 impl Sequence {
     fn clip_object(&self, binding: Id) -> Option<ClipObject> {
+        if binding == crate::WORLD_BINDING {
+            return Some(world_object());
+        }
         self.binding(binding).map(|b| ClipObject {
             name: b.name.clone(),
             target: b.target.clone(),
@@ -225,10 +255,13 @@ impl Sequence {
             };
             let whole =
                 picked.tracks.contains(&track.id) || picked.bindings.contains(&track.binding);
+            // Clips and lines are picked as sections.
             let data = if whole {
                 track.data.clone()
             } else {
-                filtered(&track.data, |key| picked.keys.contains(&key))
+                filtered(&track.data, |key| {
+                    picked.keys.contains(&key) || picked.shots.contains(&key)
+                })
             };
             if !whole && times(&data).is_empty() {
                 continue;
@@ -254,6 +287,7 @@ impl Sequence {
                     at: shot.start,
                     length: self.shot_end(index) - shot.start,
                     camera,
+                    dissolve: shot.dissolve,
                 });
             }
         }
@@ -285,19 +319,28 @@ impl Sequence {
             .iter()
             .flat_map(|t| times(&filtered(&t.data, |key| picked.keys.contains(&key))))
             .map(|t| (t, t + frame));
+        let spans = picked
+            .shots
+            .iter()
+            .filter_map(|id| self.span(*id))
+            .map(|(start, length)| (start, start + length));
         let shots = self
             .shots
             .iter()
             .enumerate()
             .filter(|(_, s)| picked.shots.contains(&s.id))
             .map(|(i, s)| (s.start, self.shot_end(i)));
-        keys.chain(shots)
+        keys.chain(spans)
+            .chain(shots)
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
     /// The binding a clipped object pastes into, made if the sequence has none
     /// for it.
     fn bind_clip(&mut self, object: &ClipObject, made: &mut Pasted) -> Id {
+        if *object == world_object() {
+            return crate::WORLD_BINDING;
+        }
         let same_target = |target: &Target| match (target, &object.target) {
             (Target::Object(a), Target::Object(b)) => a == b,
             _ => false,
@@ -347,6 +390,28 @@ impl Sequence {
                     events.insert(i, event);
                 }
             }
+            (TrackData::Clips { clips, .. }, TrackData::Clips { clips: from, .. }) => {
+                for clip in from {
+                    next += 1;
+                    let mut clip = clip.clone();
+                    clip.id = next;
+                    clip.start = (clip.start + at).max(0);
+                    made.shots.insert(next);
+                    let i = clips.partition_point(|c| c.start <= clip.start);
+                    clips.insert(i, clip);
+                }
+            }
+            (TrackData::Subtitles(lines), TrackData::Subtitles(from)) => {
+                for line in from {
+                    next += 1;
+                    let mut line = line.clone();
+                    line.id = next;
+                    line.start = (line.start + at).max(0);
+                    made.shots.insert(next);
+                    let i = lines.partition_point(|c| c.start <= line.start);
+                    lines.insert(i, line);
+                }
+            }
             _ => {}
         }
         self.next_id = next;
@@ -374,7 +439,9 @@ impl Sequence {
             }
         }
         for track in &clip.tracks {
-            let binding = retarget.unwrap_or_else(|| self.bind_clip(&track.object, &mut made));
+            let binding = retarget
+                .filter(|_| track.object != world_object())
+                .unwrap_or_else(|| self.bind_clip(&track.object, &mut made));
             // A second track of one property would fight the first, so it
             // arrives muted.
             let taken = matches!(track.data, TrackData::Property { .. })
@@ -399,7 +466,9 @@ impl Sequence {
             .map(|t| t.id);
         for group in &clip.keys {
             let track = only_track.unwrap_or_else(|| {
-                let binding = retarget.unwrap_or_else(|| self.bind_clip(&group.object, &mut made));
+                let binding = retarget
+                    .filter(|_| group.object != world_object())
+                    .unwrap_or_else(|| self.bind_clip(&group.object, &mut made));
                 let found = self
                     .tracks
                     .iter()
@@ -416,8 +485,10 @@ impl Sequence {
         for shot in &clip.shots {
             let camera = self.bind_clip(&shot.camera, &mut made);
             let from = at + shot.at;
-            made.shots
-                .extend(self.overwrite_shots(from, from + shot.length, camera));
+            if let Some(id) = self.overwrite_shots(from, from + shot.length, camera) {
+                self.set_dissolve(id, shot.dissolve);
+                made.shots.insert(id);
+            }
         }
         made
     }
@@ -445,6 +516,12 @@ impl Sequence {
                 TrackData::Events(events) => events
                     .iter_mut()
                     .for_each(|e| e.t = (e.t + delta).clamp(0, duration)),
+                TrackData::Clips { clips, .. } => clips
+                    .iter_mut()
+                    .for_each(|c| c.start = (c.start + delta).clamp(0, duration)),
+                TrackData::Subtitles(lines) => lines
+                    .iter_mut()
+                    .for_each(|l| l.start = (l.start + delta).clamp(0, duration)),
             }
             self.paste_keys(track, &data, 0, &mut made);
         }
@@ -486,6 +563,7 @@ mod tests {
         match &seq.track(track).unwrap().data {
             TrackData::Property { keys, .. } => keys.iter().map(|k| (k.id, k.t)).collect(),
             TrackData::Events(e) => e.iter().map(|e| (e.id, e.t)).collect(),
+            _ => Vec::new(),
         }
     }
 

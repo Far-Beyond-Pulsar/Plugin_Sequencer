@@ -46,6 +46,8 @@ impl UndoEntry for Step {
             .map(|track| match &track.data {
                 TrackData::Property { keys, .. } => std::mem::size_of_val(keys.as_slice()),
                 TrackData::Events(events) => std::mem::size_of_val(events.as_slice()),
+                TrackData::Clips { clips, .. } => std::mem::size_of_val(clips.as_slice()),
+                TrackData::Subtitles(lines) => std::mem::size_of_val(lines.as_slice()),
             })
             .sum()
     }
@@ -81,8 +83,14 @@ pub struct Model {
     /// The tracks solo silences.
     pub silenced: Arc<BTreeSet<Id>>,
     revision: u64,
-    posed: Option<(u64, Tick)>,
+    /// Revision, time and whether playing: pausing poses once more, so clips
+    /// are told they stand still.
+    posed: Option<(u64, Tick, bool)>,
     preview: Preview,
+    /// The bindings a take records, which the preview leaves alone.
+    held_out: BTreeSet<Id>,
+    /// The preview's objects of the spawned bindings.
+    spawn_ids: BTreeMap<Id, String>,
     /// Looking through the cut camera in the viewport.
     pub looking: bool,
     viewport: ViewportLook,
@@ -119,6 +127,8 @@ impl Model {
             revision: 0,
             posed: None,
             preview: Preview::default(),
+            held_out: BTreeSet::new(),
+            spawn_ids: BTreeMap::new(),
             looking: false,
             viewport: ViewportLook::default(),
         }
@@ -172,6 +182,18 @@ impl Model {
     }
 
     fn refresh_flat(&mut self) {
+        self.flatten_shown();
+        let preview = &self.preview;
+        let shown = self.flat.as_deref().unwrap_or(&self.sequence);
+        self.spawn_ids = shown
+            .bindings
+            .iter()
+            .filter(|b| matches!(b.target, Target::Spawned(_)))
+            .map(|b| (b.id, preview.spawn_id(b.id)))
+            .collect();
+    }
+
+    fn flatten_shown(&mut self) {
         let sequence = &self.sequence;
         self.solo.retain(|id| {
             sequence.track(*id).is_some()
@@ -376,6 +398,8 @@ impl Model {
         match &self.shown().binding(binding)?.target {
             Target::Object(id) => Some(id),
             Target::Role { default } => default.as_deref(),
+            // There while the preview has made it.
+            Target::Spawned(_) => self.spawn_ids.get(&binding).map(String::as_str),
         }
     }
 
@@ -394,12 +418,23 @@ impl Model {
             self.posed = None;
             return;
         };
-        let at = (self.revision, self.time);
-        if self.posed == Some(at) && !self.viewport.waiting() {
+        let at = (self.revision, self.time, self.playing);
+        if self.posed == Some(at) && !self.viewport.waiting() && !self.preview.loading() {
             return;
         }
         let shown = self.flat.as_deref().unwrap_or(&self.sequence);
+        // What a take records is left as it is dragged.
+        let without = (!self.held_out.is_empty()).then(|| {
+            let mut shown = shown.clone();
+            shown
+                .tracks
+                .retain(|track| !self.held_out.contains(&track.binding));
+            shown
+        });
+        let shown = without.as_ref().unwrap_or(shown);
         self.preview.apply(&scene, shown, self.time);
+        self.preview
+            .play_media(&scene, shown, self.time, self.playing, self.speed);
         self.posed = Some(at);
         if self.looking {
             let camera = self
@@ -411,6 +446,22 @@ impl Model {
                 None => self.viewport.give_back(),
             }
         }
+    }
+
+    /// Pose again at the next [`pose`](Self::pose), though nothing moved.
+    pub fn repose(&mut self) {
+        self.posed = None;
+    }
+
+    /// Leave the tracks of `bindings` out of the preview.
+    pub fn hold_out(&mut self, bindings: BTreeSet<Id>) {
+        self.held_out = bindings;
+        self.posed = None;
+    }
+
+    /// Whether a spawned object's class is still being read.
+    pub fn waiting_for_spawns(&self) -> bool {
+        self.previewing && self.preview.loading()
     }
 
     /// Whether the viewport has yet to say where it was.

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use sequencer_format::{Id, Sequence, Tick, TrackData, TICKS_PER_SECOND};
+use sequencer_format::{Id, Sequence, Tick, TrackData, TICKS_PER_SECOND, WORLD_BINDING};
 
 pub const LABEL_WIDTH: f32 = 330.0;
 pub const RULER_HEIGHT: f32 = 30.0;
@@ -125,6 +125,9 @@ pub fn track_name(data: &TrackData) -> String {
             || "Events".into(),
             |e| format!("{} {}", e.component, e.method),
         ),
+        TrackData::Clips { driver, .. } => pulsar_timeline::driver(driver)
+            .map_or_else(|| format!("{driver} clips"), |d| format!("{} clips", d.label)),
+        TrackData::Subtitles(_) => "Subtitles".into(),
     }
 }
 
@@ -140,6 +143,14 @@ pub fn lanes(sequence: &Sequence, rows: &Rows) -> Vec<Lane> {
     for sub in &sequence.subsequences {
         if walk.matches(&sub.path) {
             walk.push(Row::Sub(sub.id), ROW_HEIGHT, 0);
+        }
+    }
+    // The world's tracks, above the objects and in no folder.
+    for track in &sequence.tracks {
+        if track.binding == WORLD_BINDING && walk.matches(&track_name(&track.data)) {
+            let curve = rows.curves.contains(&track.id) && has_numbers(&track.data);
+            let height = if curve { CURVE_HEIGHT } else { ROW_HEIGHT };
+            walk.push(Row::Track(track.id), height, 0);
         }
     }
     walk.level(None, None, 0, false);
@@ -286,6 +297,7 @@ fn keys_within(data: &TrackData, span: (Tick, Tick)) -> Vec<(Id, Tick)> {
             .iter()
             .map(|e| (e.id, e.t))
             .collect(),
+        TrackData::Clips { .. } | TrackData::Subtitles(_) => Vec::new(),
     }
 }
 
@@ -298,6 +310,14 @@ pub fn key_extent(sequence: &Sequence, binding: Id) -> Option<(Tick, Tick)> {
         .filter_map(|t| match &t.data {
             TrackData::Property { keys, .. } => Some((keys.first()?.t, keys.last()?.t)),
             TrackData::Events(events) => Some((events.first()?.t, events.last()?.t)),
+            TrackData::Clips { clips, .. } => Some((
+                clips.first()?.start,
+                clips.iter().map(|c| c.end()).max()?,
+            )),
+            TrackData::Subtitles(lines) => Some((
+                lines.first()?.start,
+                lines.iter().map(|l| l.start + l.length).max()?,
+            )),
         })
         .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
@@ -503,6 +523,7 @@ impl RetimeBox {
                     .filter(|e| keys.contains(&e.id))
                     .map(|e| e.t)
                     .collect(),
+                TrackData::Clips { .. } | TrackData::Subtitles(_) => Vec::new(),
             };
             let (Some(&first), Some(&last)) = (times.first(), times.last()) else {
                 continue;

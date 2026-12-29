@@ -25,7 +25,7 @@ fn ids(id: Id) -> BTreeSet<Id> {
 fn keys(seq: &Sequence, track: Id) -> &[Key] {
     match &seq.track(track).unwrap().data {
         TrackData::Property { keys, .. } => keys,
-        TrackData::Events(_) => panic!("not a property track"),
+        _ => panic!("not a property track"),
     }
 }
 
@@ -378,11 +378,11 @@ fn flattening_honours_offset_length_and_rate() {
     // Times 2 s and 6 s of the file show at the edges.
     let at = |t| match &nested.data {
         TrackData::Property { keys, .. } => evaluate(keys, t).unwrap(),
-        TrackData::Events(_) => panic!("a property track"),
+        _ => panic!("a property track"),
     };
     let file = |t| match &child.tracks[0].data {
         TrackData::Property { keys, .. } => evaluate(keys, t).unwrap(),
-        TrackData::Events(_) => panic!("a property track"),
+        _ => panic!("a property track"),
     };
     assert_eq!(at(2 * S), file(2 * S));
     assert_eq!(at(3 * S), file(4 * S));

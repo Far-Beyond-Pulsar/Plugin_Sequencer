@@ -25,7 +25,7 @@ impl Sequence {
 
     /// `name`, or `name` with the first number no other binding than `except`
     /// has. Play calls and player components fill roles by name.
-    fn free_binding_name(&self, name: &str, except: Option<Id>) -> String {
+    pub(crate) fn free_binding_name(&self, name: &str, except: Option<Id>) -> String {
         let taken = |name: &str| {
             self.bindings
                 .iter()
@@ -126,6 +126,7 @@ impl Sequence {
                         t,
                         value,
                         interp,
+                        tangents: None,
                     },
                 );
                 self.alloc_id();
@@ -163,6 +164,8 @@ impl Sequence {
                     }
                     events.sort_by_key(|e| e.t);
                 }
+                // Clips and lines are moved as spans (`move_span`).
+                TrackData::Clips { .. } | TrackData::Subtitles(_) => {}
             }
         }
     }
@@ -183,16 +186,7 @@ impl Sequence {
             match &mut track.data {
                 TrackData::Property { keys, .. } => keys.retain(|k| !ids.contains(&k.id)),
                 TrackData::Events(events) => events.retain(|e| !ids.contains(&e.id)),
-            }
-        }
-    }
-
-    pub fn set_interp(&mut self, ids: &BTreeSet<Id>, interp: Interp) {
-        for track in self.tracks.iter_mut().filter(|t| !t.locked) {
-            if let TrackData::Property { keys, .. } = &mut track.data {
-                for key in keys.iter_mut().filter(|k| ids.contains(&k.id)) {
-                    key.interp = interp;
-                }
+                TrackData::Clips { .. } | TrackData::Subtitles(_) => {}
             }
         }
     }
@@ -210,6 +204,7 @@ impl Sequence {
                 id,
                 start: 0,
                 camera,
+                dissolve: 0,
             });
             return;
         };
@@ -228,6 +223,7 @@ impl Sequence {
                     id,
                     start: t,
                     camera,
+                    dissolve: 0,
                 },
             );
             self.join_shot(index + 1);
@@ -248,6 +244,7 @@ impl Sequence {
                 id,
                 start: t,
                 camera,
+                dissolve: 0,
             },
         );
     }
@@ -279,7 +276,15 @@ impl Sequence {
         let index = self.shots.partition_point(|s| s.start < from);
         let start = if index == 0 { 0 } else { from };
         let id = self.alloc_id();
-        self.shots.insert(index, Shot { id, start, camera });
+        self.shots.insert(
+            index,
+            Shot {
+                id,
+                start,
+                camera,
+                dissolve: 0,
+            },
+        );
         if let Some(resume) = resume {
             if to < self.duration && self.shots.iter().all(|s| s.start != to) {
                 let id = self.alloc_id();
@@ -289,6 +294,7 @@ impl Sequence {
                         id,
                         start: to,
                         camera: resume,
+                        dissolve: 0,
                     },
                 );
             }
@@ -336,6 +342,7 @@ impl Sequence {
                 id,
                 t,
                 name: name.into(),
+                action: None,
             },
         );
         id

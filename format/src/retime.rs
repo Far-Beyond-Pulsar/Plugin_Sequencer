@@ -92,6 +92,7 @@ impl Sequence {
                     }
                     events.sort_by_key(|e| e.t);
                 }
+                TrackData::Clips { .. } | TrackData::Subtitles(_) => {}
             }
         }
         let new_edge = scaled(edge);
@@ -107,6 +108,8 @@ fn moving(data: &TrackData, ids: &BTreeSet<Id>, unit: Tick, duration: Tick) -> V
     let all: Vec<(Id, Tick)> = match data {
         TrackData::Property { keys, .. } => keys.iter().map(|k| (k.id, k.t)).collect(),
         TrackData::Events(events) => events.iter().map(|e| (e.id, e.t)).collect(),
+        // Spans are not retimed with keys.
+        TrackData::Clips { .. } | TrackData::Subtitles(_) => Vec::new(),
     };
     // Events may share a time, so nothing stands in their way.
     let taken: BTreeSet<Tick> = match data {
@@ -115,7 +118,7 @@ fn moving(data: &TrackData, ids: &BTreeSet<Id>, unit: Tick, duration: Tick) -> V
             .filter(|(id, _)| !ids.contains(id))
             .map(|(_, t)| *t)
             .collect(),
-        TrackData::Events(_) => BTreeSet::new(),
+        _ => BTreeSet::new(),
     };
     all.iter()
         .filter(|(id, _)| ids.contains(id))
@@ -161,7 +164,7 @@ mod tests {
     fn times(seq: &Sequence) -> Vec<Tick> {
         match &seq.tracks[0].data {
             TrackData::Property { keys, .. } => keys.iter().map(|k| k.t).collect(),
-            TrackData::Events(_) => Vec::new(),
+            _ => Vec::new(),
         }
     }
 

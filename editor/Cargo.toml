@@ -16,6 +16,13 @@ plugin_manager = { workspace = true }
 engine_backend = { workspace = true }
 editor_task_queue = { workspace = true }
 ui_common = { workspace = true }
+# The render queue: the job file, the process it starts and its progress.
+pulsar_movie = { workspace = true }
+pulsar_project = { workspace = true }
+pulsar_content = { workspace = true }
+ui_build = { workspace = true }
+# Path-traced renders name the tracer's debug view and its work a frame.
+helio-pass-reference = { workspace = true }
 # The `sequencer_*` MCP tools.
 pulsar_mcp = { workspace = true }
 ui_helio_viewport = { workspace = true }
@@ -34,6 +41,8 @@ pulsar_reflection = { workspace = true }
 pulsar_scenedb = { workspace = true }
 pulsar_scene_model = { workspace = true }
 pulsar_world_registry = { workspace = true }
+# Clips are previewed and drawn through whichever driver a plugin registered.
+pulsar_timeline = { workspace = true }
 sequencer_format = { path = "../format" }
 sequencer_runtime = { path = "../runtime", features = ["editor"] }
 glam = { workspace = true }

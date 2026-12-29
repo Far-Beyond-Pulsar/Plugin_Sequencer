@@ -53,6 +53,10 @@ impl SequencerEditor {
         let target = match target {
             Target::Object(_) => Target::Object(id),
             Target::Role { .. } => Target::Role { default: Some(id) },
+            Target::Spawned(_) => {
+                self.model.status = "A spawned object is made by the sequence".into();
+                return;
+            }
         };
         self.model.edit(|s| s.set_target(binding, target));
     }
@@ -68,9 +72,18 @@ impl SequencerEditor {
             return body;
         };
         let name = binding.name.clone();
+        if let Target::Spawned(spawn) = &binding.target {
+            return body
+                .child(format!("Spawned › {name}"))
+                .child(div().text_color(muted).child(format!(
+                    "A {} made when the sequence starts and removed when it ends",
+                    spawn.class
+                )));
+        }
         let (role, object) = match &binding.target {
             Target::Object(object) => (false, Some(object.clone())),
             Target::Role { default } => (true, default.clone()),
+            Target::Spawned(_) => return body,
         };
         // By name while the level has it.
         let shown = object.as_ref().map(|object| {

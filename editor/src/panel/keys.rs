@@ -52,7 +52,7 @@ actions!(
         SelectAll,
         /// Select nothing.
         ClearSelection,
-        /// Split the camera cut at the playhead.
+        /// Split the selected clips, or the camera cut, at the playhead.
         SplitCut,
         /// Snap to frames or not.
         ToggleSnap,
@@ -60,7 +60,7 @@ actions!(
         AddMarker,
         /// Show the selected tracks as curves, or back.
         ToggleCurves,
-        /// Fit the whole sequence in view.
+        /// Fit the whole sequence in view, and the selected keys in the curve editor.
         FitView,
         /// Save the sequence.
         Save,
@@ -212,11 +212,20 @@ impl SequencerEditor {
         let panel = on::<ClearSelection>(panel, cx, |t, _| {
             t.model.select(|s| *s = Selection::default());
         });
-        let panel = on::<SplitCut>(panel, cx, |t, _| t.split_shot());
+        // The blade: what is selected, or else the camera cut.
+        let panel = on::<SplitCut>(panel, cx, |t, _| {
+            if !t.split_selected_spans() {
+                t.split_shot();
+            }
+        });
         let panel = on::<ToggleSnap>(panel, cx, |t, _| t.model.snap ^= true);
         let panel = on::<AddMarker>(panel, cx, |t, _| t.add_marker());
         let panel = on::<ToggleCurves>(panel, cx, |t, _| t.toggle_selected_curves());
-        let panel = on::<FitView>(panel, cx, |t, _| t.view = None);
+        let panel = on::<FitView>(panel, cx, |t, _| {
+            t.view = None;
+            // The curve editor frames the selected keys.
+            t.curves.view = None;
+        });
         let panel = on::<CutToCamera1>(panel, cx, |t, _| t.punch_nth(0));
         let panel = on::<CutToCamera2>(panel, cx, |t, _| t.punch_nth(1));
         let panel = on::<CutToCamera3>(panel, cx, |t, _| t.punch_nth(2));

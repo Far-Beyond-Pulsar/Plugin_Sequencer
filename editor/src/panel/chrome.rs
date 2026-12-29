@@ -43,7 +43,7 @@ fn divider(cx: &App) -> Div {
 }
 
 impl SequencerEditor {
-    fn command(
+    pub(super) fn command(
         &self,
         button: Button,
         tooltip: &'static str,
@@ -203,7 +203,7 @@ impl SequencerEditor {
                         });
                     });
                 }
-                menu
+                super::world::staging_items(menu, &entity, &settings)
             });
         let play = if self.model.playing {
             IconName::Pause
@@ -392,6 +392,7 @@ impl SequencerEditor {
                 .selected(self.model.looking),
             )
             .child(playback)
+            .child(self.record_buttons(cx))
             .child(self.view_menu(cx))
             .child(
                 Button::new("seq-object")
@@ -661,7 +662,19 @@ impl SequencerEditor {
         .flatten()
         .filter(|id| sequence.binding(*id).is_some());
 
-        if let Some(id) = only_binding {
+        // One clip, subtitle or marker, with nothing else.
+        let only_item = (selected.sections.len() == 1
+            && selected.keys.is_empty()
+            && selected.tracks.is_empty()
+            && selected.bindings.is_empty()
+            && selected.folders.is_empty())
+        .then(|| selected.sections.first().copied())
+        .flatten()
+        .filter(|id| sequence.is_span(*id) || sequence.marker(*id).is_some());
+
+        if let Some(id) = only_item {
+            body = body.children(self.span_details(id, cx).unwrap_or_default());
+        } else if let Some(id) = only_binding {
             body = self.binding_details(body, id, cx);
         } else if let Some(id) = only_sub {
             body = self.sub_details(body, id, cx);
@@ -724,7 +737,9 @@ impl SequencerEditor {
                     ("seq-auto", "Auto", Interp::Auto),
                     ("seq-ease", "Ease", Interp::Ease),
                     ("seq-linear", "Linear", Interp::Linear),
-                    ("seq-step", "Step", Interp::Step),
+                    ("seq-step", "Constant", Interp::Step),
+                    ("seq-user", "User", Interp::User),
+                    ("seq-break", "Break", Interp::Break),
                 ] {
                     shapes = shapes.child(self.command(
                         Button::new(id).label(label),
@@ -800,9 +815,16 @@ impl SequencerEditor {
 /// Where the key `id` is, and what it holds.
 fn key_summary(sequence: &Sequence, id: Id) -> Option<(String, String)> {
     sequence.tracks.iter().find_map(|track| {
-        let object = sequence
-            .binding(track.binding)
-            .map_or("?", |b| b.name.as_str());
+        let object = sequence.binding(track.binding).map_or_else(
+            || {
+                if track.binding == sequencer_format::WORLD_BINDING {
+                    sequencer_format::WORLD
+                } else {
+                    "?"
+                }
+            },
+            |b| b.name.as_str(),
+        );
         match &track.data {
             TrackData::Property {
                 component,
@@ -824,6 +846,7 @@ fn key_summary(sequence: &Sequence, id: Id) -> Option<(String, String)> {
                     ),
                 )
             }),
+            TrackData::Clips { .. } | TrackData::Subtitles(_) => None,
         }
     })
 }

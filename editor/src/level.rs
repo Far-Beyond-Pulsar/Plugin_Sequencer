@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Weak};
 
@@ -13,8 +14,12 @@ use parking_lot::Mutex;
 use pulsar_reflection::REGISTRY;
 use pulsar_scene_model::{attachments, Name, Parent, SceneWorldExt, Transform};
 use pulsar_scenedb::{Entity, World};
-use sequencer_format::{Id, Posed, Sequence, Target, Tick, Value, Values, TRANSFORM};
+use sequencer_format::{
+    fade_of, Id, Posed, Sequence, Spawnable, Target, Tick, Value, Values, WorldTrack, TRANSFORM,
+};
 use sequencer_runtime::director::{PropertyRef, Stage};
+use sequencer_runtime::director::SpawnState;
+use sequencer_runtime::staging::Staging;
 use sequencer_runtime::world::{PropertyCache, WorldStage};
 use ui_level_editor::ai_sessions::open_editors;
 use ui_level_editor::extend::SharedState;
@@ -325,12 +330,25 @@ pub fn read(world: &mut World, target: &PropertyRef) -> Option<Value> {
     .read(target)
 }
 
+mod media;
+pub mod record;
+
 struct Held {
     scene: SharedScene,
+    /// The objects made for spawned bindings, and what each was made from.
+    spawned: BTreeMap<String, Spawnable>,
+    /// Whether a class one of them needs is still being read.
+    loading: bool,
+    /// The clips and subtitles of the posed frame.
+    media: media::Media,
     /// The level it held when posed; `None` while that is not yet known.
     level: Option<Option<String>>,
     posed: Posed<PropertyRef>,
     cache: PropertyCache,
+    /// Whether it wrote a dissolve into the world.
+    dissolving: bool,
+    /// Whether it wrote a fade into the world.
+    fading: bool,
 }
 
 /// The level's world as posed values are kept in it.
@@ -354,14 +372,80 @@ impl Held {
         };
         if self.level.as_ref().is_some_and(|held| *held != level) {
             self.posed.forget();
+            self.spawned.clear();
         }
         self.level = Some(level);
     }
 
     /// Put the level's own values back where `of` accepts.
     fn restore(&mut self, of: impl Fn(&PropertyRef) -> bool) {
+        if self.media.is_live() {
+            self.media.release(&mut self.scene.write().world);
+        }
+        if std::mem::take(&mut self.dissolving) {
+            sequencer_runtime::dissolve::set(&mut self.scene.write().world, 0.0, 0);
+        }
+        if std::mem::take(&mut self.fading) {
+            sequencer_runtime::staging::set(&mut self.scene.write().world, &Default::default());
+        }
         self.follow_level();
-        if !self.posed.holds(&of) {
+        self.give_back(&of);
+        let gone: Vec<String> = self
+            .spawned
+            .keys()
+            .filter(|id| {
+                of(&PropertyRef {
+                    object: (*id).clone(),
+                    component: String::new(),
+                    property: String::new(),
+                })
+            })
+            .cloned()
+            .collect();
+        for object in gone {
+            self.despawn(&object);
+        }
+    }
+
+    fn despawn(&mut self, object: &str) {
+        self.give_back(&|target: &PropertyRef| target.object == object);
+        sequencer_runtime::spawned::despawn(&mut self.scene.write().world, object);
+        self.spawned.remove(object);
+    }
+
+    /// Make the objects of `wanted`, and remove those no longer in it.
+    fn spawn(&mut self, wanted: &BTreeMap<String, (&str, &Spawnable)>) {
+        let stale: Vec<String> = self
+            .spawned
+            .iter()
+            .filter(|(id, made)| wanted.get(*id).is_none_or(|(_, spawn)| spawn != made))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for object in stale {
+            self.despawn(&object);
+        }
+        self.loading = false;
+        for (id, (name, spawn)) in wanted {
+            let state = sequencer_runtime::spawned::spawn(
+                &mut self.scene.write().world,
+                id,
+                name,
+                spawn,
+            );
+            match state {
+                SpawnState::Ready => {
+                    self.spawned.insert(id.clone(), (*spawn).clone());
+                }
+                SpawnState::Loading => self.loading = true,
+                SpawnState::Failed(error) => {
+                    tracing::debug!("sequencer preview: `{name}`: {error}");
+                }
+            }
+        }
+    }
+
+    fn give_back(&mut self, of: &impl Fn(&PropertyRef) -> bool) {
+        if !self.posed.holds(of) {
             return;
         }
         let mut scene = self.scene.write();
@@ -410,7 +494,7 @@ pub fn restore_edited(scene: &SharedScene, objects: Option<&[String]>) {
 
 /// A sequence posed in the level. Restores on [`clear`](Self::clear) and on
 /// drop. Events are not called and the viewport camera is not taken.
-pub struct Preview(Arc<Mutex<Option<Held>>>);
+pub struct Preview(Arc<Mutex<Option<Held>>>, u64);
 
 impl Default for Preview {
     fn default() -> Self {
@@ -418,11 +502,22 @@ impl Default for Preview {
         let mut previews = PREVIEWS.lock();
         previews.retain(|p| p.strong_count() > 0);
         previews.push(Arc::downgrade(&held));
-        Self(held)
+        static PREVIEW: AtomicU64 = AtomicU64::new(0);
+        Self(held, PREVIEW.fetch_add(1, Ordering::Relaxed))
     }
 }
 
 impl Preview {
+    /// The stable id of the object this preview makes for a spawned binding.
+    pub fn spawn_id(&self, binding: Id) -> String {
+        format!("sequence-preview:{}:{binding}", self.1)
+    }
+
+    /// Whether a class is still being read, so the pose is not complete.
+    pub fn loading(&self) -> bool {
+        self.0.lock().as_ref().is_some_and(|held| held.loading)
+    }
+
     /// Pose `scene` as `sequence` (with its sub-sequences copied in) has it
     /// at `t`.
     pub fn apply(&self, scene: &SharedScene, sequence: &Sequence, t: Tick) {
@@ -438,16 +533,18 @@ impl Preview {
         let held = slot.get_or_insert_with(|| Held {
             scene: scene.clone(),
             level: level_of(scene),
+            media: Default::default(),
             posed: Posed::default(),
             cache: PropertyCache::default(),
+            spawned: BTreeMap::new(),
+            loading: false,
+            dissolving: false,
+            fading: false,
         });
         let mut values = BTreeMap::new();
         for set in sequence.values_at(t) {
-            let object = sequence.binding(set.binding).and_then(|b| match &b.target {
-                Target::Object(id) => Some(id.clone()),
-                Target::Role { default } => default.clone(),
-            });
-            let Some(object) = object else {
+            let spawned = |binding| self.spawn_id(binding);
+            let Some(object) = media::object(sequence, set.binding, &spawned) else {
                 continue;
             };
             values.insert(
@@ -460,7 +557,41 @@ impl Preview {
             );
         }
         held.follow_level();
+        // Before posing, so their tracks have something to drive.
+        let spawned = sequence
+            .bindings
+            .iter()
+            .filter_map(|b| match &b.target {
+                Target::Spawned(spawn) => Some((self.spawn_id(b.id), (b.name.as_str(), spawn))),
+                _ => None,
+            })
+            .collect();
+        held.spawn(&spawned);
         let mut scene = scene.write();
+        // Before the camera moves, so the monitor holds the outgoing view.
+        // The top bit keeps the preview's holds apart from a playing game's.
+        let dissolve = sequence
+            .dissolve_at(t)
+            .map(|(shot, weight)| (weight, 1 << 63 | u64::from(shot.id)));
+        if dissolve.is_some() || held.dissolving {
+            let (weight, hold) = dissolve.unwrap_or_default();
+            sequencer_runtime::dissolve::set(&mut scene.world, weight, hold);
+            held.dissolving = dissolve.is_some();
+        }
+        // The fade only: nothing else of the staging reaches an edited level.
+        let fade = sequence
+            .world_value_at(WorldTrack::Fade, t)
+            .and_then(|value| fade_of(&value));
+        if fade.is_some() || held.fading {
+            sequencer_runtime::staging::set(
+                &mut scene.world,
+                &Staging {
+                    fade,
+                    ..Staging::default()
+                },
+            );
+            held.fading = fade.is_some();
+        }
         let mut level = InWorld(WorldStage {
             world: &mut scene.world,
             cache: &mut held.cache,
@@ -471,9 +602,26 @@ impl Preview {
         }
     }
 
+    /// Play the clips and subtitles of the frame [`apply`](Self::apply) posed.
+    pub fn play_media(
+        &self,
+        scene: &SharedScene,
+        sequence: &Sequence,
+        t: Tick,
+        playing: bool,
+        speed: f64,
+    ) {
+        if let Some(held) = self.0.lock().as_mut() {
+            held.media
+                .apply(scene, sequence, t, playing, speed, |binding| self.spawn_id(binding));
+        }
+    }
+
     pub fn clear(&self) {
         if let Some(mut held) = self.0.lock().take() {
             held.restore(|_| true);
+            // A class edited since is read again next time.
+            sequencer_runtime::spawned::forget(&held.scene.read().world);
         }
     }
 }

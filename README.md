@@ -29,12 +29,31 @@ object that is not there yet is bound when it appears.
 Scripts need not poll: `SequenceStarted`, `SequenceMarker` and `SequenceEnded`
 are events of `SequencePlayerComponent`.
 
+## Auto-key and recording
+
+**Auto key** sets keys at the playhead for every edit of a bound object in the
+level (the gizmo, Details), instead of editing the level.
+
+To record a take, select bound objects and press **Arm**, then **Record**.
+After a countdown the sequence runs from the playhead. An armed camera follows
+the viewport camera (fly it); any other armed object is recorded as you drag
+it. **Stop** turns the take into keys, reduced to what a straight line does not
+already say; **Discard** drops it. Each edit and each take is one undo step of
+the sequence and none of the level's.
+
+## Rendering
+
+The **Render Queue** panel renders sequences to PNG (and EXR, WAV, MP4) in a
+process of their own, as a draft, at final quality or path traced. See Movie
+rendering in the engine documentation.
+
 ## MCP tools
 
 Everything above is also a `sequencer_*` MCP tool, acting on the open editor
 with the same undo history: `list`, `new`, `inspect`, `save`, `settings`,
 `object`, `track`, `key`, `cut`, `marker`, `folder`, `subsequence`, `select`,
-`clipboard`, `history`, `transport`, `view` and `screenshot`. Files are opened
+`clipboard`, `history`, `transport`, `view`, `screenshot`, `record` and
+`render`. Files are opened
 with the editor's `editor_open_file`.
 
 A new feature of the panel gets its tool in `editor/src/panel/mcp.rs`: a

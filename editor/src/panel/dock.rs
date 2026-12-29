@@ -45,10 +45,19 @@ pub(super) enum Kind {
     Cameras,
     Details,
     Timeline,
+    Curves,
+    Render,
 }
 
 impl Kind {
-    pub(super) const ALL: [Kind; 4] = [Kind::Program, Kind::Cameras, Kind::Details, Kind::Timeline];
+    pub(super) const ALL: [Kind; 6] = [
+        Kind::Program,
+        Kind::Cameras,
+        Kind::Details,
+        Kind::Timeline,
+        Kind::Curves,
+        Kind::Render,
+    ];
 
     /// The name saved layouts know the panel by.
     fn name(self) -> &'static str {
@@ -57,6 +66,8 @@ impl Kind {
             Kind::Cameras => "sequencer-cameras",
             Kind::Details => "sequencer-details",
             Kind::Timeline => "sequencer-timeline",
+            Kind::Curves => "sequencer-curves",
+            Kind::Render => "sequencer-render",
         }
     }
 
@@ -66,6 +77,8 @@ impl Kind {
             Kind::Cameras => "Cameras",
             Kind::Details => "Details",
             Kind::Timeline => "Timeline",
+            Kind::Curves => "Curves",
+            Kind::Render => "Render Queue",
         }
     }
 
@@ -73,8 +86,8 @@ impl Kind {
     fn home(self) -> DockPlacement {
         match self {
             Kind::Program | Kind::Cameras => DockPlacement::Left,
-            Kind::Details => DockPlacement::Right,
-            Kind::Timeline => DockPlacement::Center,
+            Kind::Details | Kind::Render => DockPlacement::Right,
+            Kind::Timeline | Kind::Curves => DockPlacement::Center,
         }
     }
 }
@@ -270,8 +283,15 @@ fn default_layout(
     };
     let program = tab(Kind::Program, window, cx);
     let cameras = tab(Kind::Cameras, window, cx);
-    let details = tab(Kind::Details, window, cx);
-    let timeline = tab(Kind::Timeline, window, cx);
+    // The curves share the timeline's place, a tab behind it.
+    let panel = |kind: Kind, cx: &mut App| -> Arc<dyn PanelView> {
+        Arc::new(cx.new(|cx| SequencerPanel::new(editor.clone(), kind, cx)))
+    };
+    let lanes = vec![panel(Kind::Timeline, cx), panel(Kind::Curves, cx)];
+    // And the render queue the details'.
+    let beside = vec![panel(Kind::Details, cx), panel(Kind::Render, cx)];
+    let details = DockItem::tabs(beside, Some(0), &dock, window, cx);
+    let timeline = DockItem::tabs(lanes, Some(0), &dock, window, cx);
     let top = DockItem::split_with_sizes(
         Axis::Horizontal,
         vec![program, cameras, details],
@@ -304,6 +324,8 @@ impl SequencerEditor {
             Kind::Cameras => self.camera_bank(window, cx).into_any_element(),
             Kind::Details => self.details(cx).into_any_element(),
             Kind::Timeline => self.timeline(window, cx).into_any_element(),
+            Kind::Curves => self.curve_editor(window, cx).into_any_element(),
+            Kind::Render => self.render_queue(cx).into_any_element(),
         }
     }
 

@@ -7,11 +7,20 @@
 //! - [`component`]: the optional "play on level start" component.
 //! - [`script`]: the `sequence::*` script functions.
 
+pub mod clip_stage;
 pub mod component;
 pub mod director;
+pub mod dissolve;
 pub mod events;
+mod loader;
+pub mod movie;
+pub mod net;
+pub mod read_ahead;
 pub mod script;
 pub mod session;
+pub mod spawned;
+pub mod staging;
+pub mod state;
 pub mod world;
 
 pub use component::{RoleBinding, SequencePlayerComponent};

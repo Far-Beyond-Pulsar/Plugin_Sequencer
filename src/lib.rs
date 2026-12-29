@@ -9,8 +9,10 @@
 //!
 //! Design: `.agents/SEQUENCER_PLAN.md`.
 
+use engine_backend::scene::level_streaming::{StreamingSource, StreamingSourceRegistration};
 use engine_backend::scene::{ClassSpec, ComponentsBuilder};
 use pulsar_world_registry::{systems::COMPONENTS, System};
+use sequencer_runtime::state::SequenceStateComponent;
 use sequencer_runtime::SequencePlayerComponent;
 
 pulsar_plugins::installed!("pulsar-plugin.toml", build);
@@ -38,6 +40,40 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
         level_ended: |world, _| sequencer_runtime::session::level_ended(world),
     });
 
+    // Players play what the server plays; who joins late is told.
+    p.add(pulsar_class::replication::ReplicatedStateRegistration {
+        origin: p.origin(),
+        name: sequencer_runtime::net::STATE,
+        news: sequencer_runtime::net::news,
+        hear: sequencer_runtime::net::hear,
+    });
+
+    // What `--render-movie` plays for a job that names a sequence.
+    p.add(pulsar_movie::MovieDriverRegistration {
+        origin: p.origin(),
+        id: sequencer_runtime::movie::DRIVER_ID,
+        label: "Sequence",
+        create: sequencer_runtime::movie::SequenceDriver::create,
+    });
+
+    // Saved in the middle of a cutscene, a game resumes it.
+    p.components()
+        .class::<SequenceStateComponent>(ClassSpec::default());
+    p.add(engine_backend::scene::game_hooks::BeforeSaveRegistration {
+        origin: p.origin(),
+        name: "sequencer.playing",
+        before_save: |world, _| sequencer_runtime::state::keep(world),
+    });
+    // What the cuts to come look at is loaded before they do.
+    p.add(StreamingSourceRegistration {
+        origin: p.origin(),
+        name: "sequencer.shots",
+        sources: |world, sources| {
+            let places = sequencer_runtime::read_ahead::camera_positions(world);
+            sources.extend(places.into_iter().map(StreamingSource::at));
+        },
+    });
+
     #[cfg(feature = "editor")]
     {
         p.add(plugin_manager::PluginEditorProvider {
@@ -57,6 +93,13 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
             origin: p.origin(),
             id: "sequencer.previews",
             before_edit: sequencer_editor::level::restore_edited,
+        });
+        // Auto-key and recording keep the edits they are armed for.
+        p.add(ui_level_editor::extend::EditRecorder {
+            origin: p.origin(),
+            id: "sequencer.record",
+            begin: sequencer_editor::level::record::begin,
+            take: sequencer_editor::level::record::take,
         });
         p.add(ui_level_editor::extend::PlayHook {
             origin: p.origin(),

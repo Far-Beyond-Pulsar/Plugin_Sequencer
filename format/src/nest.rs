@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Id, Sequence, Shot, SubSequence, Tick, TrackData};
+use crate::{Id, Sequence, Shot, SubSequence, Tick, TrackData, WORLD_BINDING};
 
 /// How deep sub-sequences may nest, which also ends a cycle.
 pub const MAX_DEPTH: usize = 8;
@@ -59,6 +59,7 @@ impl Sequence {
         let map = |c: Tick| from + ((c - offset) as f64 / rate).round() as Tick;
         // Bindings with one name and target are one binding.
         let mut ids: BTreeMap<Id, Id> = BTreeMap::new();
+        ids.insert(WORLD_BINDING, WORLD_BINDING);
         for binding in &child.bindings {
             let same = self
                 .bindings
@@ -90,6 +91,9 @@ impl Sequence {
                     for key in keys {
                         key.id = self.alloc_id();
                         key.t = map(key.t);
+                        if let Some(tangents) = &mut key.tangents {
+                            tangents.rated(rate);
+                        }
                     }
                 }
                 TrackData::Events(events) => {
@@ -97,6 +101,28 @@ impl Sequence {
                     for event in events {
                         event.id = self.alloc_id();
                         event.t = map(event.t);
+                    }
+                }
+                TrackData::Clips { clips, .. } => {
+                    // Clips keep their whole length and eases; the track's
+                    // window trims them, so the fades stay where they are.
+                    clips.retain(|c| c.start <= hi && c.end() > lo);
+                    let scale = |span: Tick| (span as f64 / rate).round() as Tick;
+                    for clip in clips {
+                        clip.id = self.alloc_id();
+                        clip.length = map(clip.end()) - map(clip.start);
+                        clip.start = map(clip.start);
+                        clip.rate = clip.rate() * rate;
+                        clip.ease_in = scale(clip.ease_in);
+                        clip.ease_out = scale(clip.ease_out);
+                    }
+                }
+                TrackData::Subtitles(lines) => {
+                    lines.retain(|l| l.start <= hi && l.start + l.length > lo);
+                    for line in lines {
+                        line.id = self.alloc_id();
+                        line.length = map(line.start + line.length) - map(line.start);
+                        line.start = map(line.start);
                     }
                 }
             }
@@ -111,12 +137,19 @@ impl Sequence {
                 id: s.id,
                 start: map(s.start.max(offset)),
                 camera: s.camera,
+                // A cut trimmed away leaves no dissolve.
+                dissolve: if s.start >= offset {
+                    map(s.start + s.dissolve) - map(s.start)
+                } else {
+                    0
+                },
             })
             .collect();
         self.include_shots(&shots, &ids, from, to);
         for marker in &child.markers {
             if marker.t >= offset && marker.t <= end {
-                self.add_marker(map(marker.t), marker.name.clone());
+                let id = self.add_marker(map(marker.t), marker.name.clone());
+                self.set_marker_action(id, marker.action.clone());
             }
         }
     }
@@ -138,6 +171,7 @@ impl Sequence {
                 id: self.alloc_id(),
                 start: shot.start,
                 camera,
+                dissolve: shot.dissolve,
             });
         }
         if let Some(camera) = resume {
@@ -146,6 +180,7 @@ impl Sequence {
                     id: self.alloc_id(),
                     start: to,
                     camera,
+                    dissolve: 0,
                 });
             }
         }

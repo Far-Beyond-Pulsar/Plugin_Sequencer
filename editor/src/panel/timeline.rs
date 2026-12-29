@@ -252,6 +252,7 @@ fn paint_cuts(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32,
             color.opacity(if selected { 1.0 } else { 0.65 }),
         );
     }
+    super::dissolve::paint(list, &s.sequence, s.view, c.foreground, (ox, oy));
     rect(list, ox, top + CUTS_HEIGHT - 1.0, w, 1.0, c.border);
 }
 
@@ -389,6 +390,21 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w, h): (f32, f
                                 rect(list, ox + view.x(e.t) - 1.0, y + 8.0, 8.0, 2.0, c.warning);
                             }
                         }
+                    }
+                    data @ (TrackData::Clips { .. } | TrackData::Subtitles(_)) => {
+                        super::clips::paint_spans(
+                            list,
+                            data,
+                            &s.selected,
+                            view,
+                            (ox, top, w, lane.height),
+                            &super::clips::SpanColors {
+                                fill: c.info.opacity(0.35 * dim),
+                                selected: c.info.opacity(0.75),
+                                edge: c.foreground.opacity(0.8 * dim),
+                                text: c.foreground.opacity(dim),
+                            },
+                        );
                     }
                 }
             }
@@ -835,6 +851,7 @@ impl SequencerEditor {
             .min_w_0()
             .h_full()
             .overflow_hidden()
+            .on_drop(cx.listener(Self::drop_asset))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(

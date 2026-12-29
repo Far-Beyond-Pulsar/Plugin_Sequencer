@@ -12,6 +12,7 @@ use sequencer_format::Sequence;
 
 use crate::component::{RoleBinding, SequencePlayerComponent};
 use crate::director::{Director, Notice, PlayId, PlayOptions, Signal};
+use crate::loader::Loader;
 use crate::world::{PropertyCache, WorldStage};
 
 const FINDINGS: &str = "sequencer";
@@ -21,18 +22,31 @@ const FINDINGS: &str = "sequencer";
 pub struct Playback {
     pub director: Director,
     cache: PropertyCache,
+    /// Seconds this session's director has run: the clock players follow.
+    pub(crate) clock: f64,
+    pub(crate) net: crate::net::Net,
     /// Loaded assets by project path.
     assets: HashMap<String, Arc<Sequence>>,
+    loader: Loader,
+    /// Files that could not be read, and why; asking again reads them again.
+    broken: HashMap<String, String>,
     /// The player components already tried.
     tried: HashSet<Entity>,
+    /// The player components whose sequence was asked for ahead of use.
+    preloaded: HashSet<Entity>,
     notices: BTreeMap<String, String>,
+    /// Signals of an [`apply_now`], published by the next frame's step.
+    held: Vec<Signal>,
 }
 
 fn holder(world: &mut World) -> Entity {
     let existing = world.query::<&Playback>().next().map(|(e, _)| e);
     existing.unwrap_or_else(|| {
         let entity = world.spawn();
-        world.insert(entity, Playback::default());
+        let mut playback = Playback::default();
+        // What a saved game left playing goes on.
+        crate::state::resume(world, &mut playback.director);
+        world.insert(entity, playback);
         entity
     })
 }
@@ -54,16 +68,16 @@ pub fn read(path: &str) -> Result<Sequence, String> {
     Sequence::from_json(&bytes)
 }
 
-impl Playback {
-    /// The sequence at project path `path`, read once a session. A first read
-    /// is on the calling thread: sequence files are small.
-    fn load(&mut self, path: &str) -> Result<Arc<Sequence>, String> {
-        if let Some(found) = self.assets.get(path) {
-            return Ok(found.clone());
-        }
-        let loaded = read(path).map_err(|e| format!("{path}: {e}"))?;
-        let (flat, problems) = loaded.flatten(&mut |sub| read(sub));
-        self.report(
+/// Read `path` and the classes it spawns on this thread, so that a play of it
+/// starts at once: for renders, which lose no frames to loading.
+pub fn load_now(world: &mut World, path: &str) -> Result<(), String> {
+    let loaded = read(path).map_err(|e| format!("{path}: {e}"))?;
+    let (sequence, problems) = loaded.flatten(&mut |sub| read(sub));
+    for class in sequence.spawned_classes() {
+        crate::spawned::load_now(world, class)?;
+    }
+    with_playback(world, |playback| {
+        playback.report(
             problems
                 .into_iter()
                 .map(|message| Notice {
@@ -72,23 +86,100 @@ impl Playback {
                 })
                 .collect(),
         );
-        let sequence = Arc::new(flat);
-        self.assets.insert(path.to_owned(), sequence.clone());
-        Ok(sequence)
+        playback.assets.insert(path.to_owned(), Arc::new(sequence));
+    });
+    Ok(())
+}
+
+impl Playback {
+    /// Have `sequence` as the loaded form of `path`.
+    #[cfg(test)]
+    pub(crate) fn cache_asset(&mut self, path: &str, sequence: Arc<Sequence>) {
+        self.assets.insert(path.to_owned(), sequence);
     }
 
-    /// Load and play the sequence at `path`.
+    /// Play the sequence at `path`: now when it is loaded, else once its
+    /// file was read off the thread. A file that cannot be read ends the play
+    /// with a notice.
     pub fn play(
         &mut self,
         path: &str,
         mut options: PlayOptions,
         caller: &str,
     ) -> Result<PlayId, String> {
-        let sequence = self.load(path)?;
         options.source = path.to_owned();
-        self.director
-            .play(sequence, options, caller)
-            .map_err(|refused| refused.to_string())
+        // What was asked for earlier starts first.
+        if !self.director.has_waiting() {
+            if let Some(sequence) = self.assets.get(path) {
+                return self
+                    .director
+                    .play(sequence.clone(), options, caller)
+                    .map_err(|refused| refused.to_string());
+            }
+        }
+        self.broken.remove(path);
+        self.preload(path);
+        Ok(self.director.request(options, caller))
+    }
+
+    /// Read the sequence at `path` ahead of its first use.
+    pub fn preload(&mut self, path: &str) {
+        if !path.is_empty() && !self.assets.contains_key(path) && !self.broken.contains_key(path) {
+            self.loader.request(path);
+        }
+    }
+
+    /// Take in the files that arrived, and start the plays that waited for
+    /// them once the classes they spawn are read too.
+    fn receive(&mut self, world: &World) {
+        for (path, loaded) in self.loader.take() {
+            match loaded {
+                Ok((sequence, problems)) => {
+                    self.report(
+                        problems
+                            .into_iter()
+                            .map(|message| Notice {
+                                key: format!("sub:{path}:{message}"),
+                                message: format!("{path}: sub-sequence {message}"),
+                            })
+                            .collect(),
+                    );
+                    self.assets.insert(path, Arc::new(sequence));
+                }
+                Err(error) => {
+                    self.broken.insert(path, error);
+                }
+            }
+        }
+        if !self.director.has_waiting() {
+            return;
+        }
+        // Plays a saved game brought back have not asked yet.
+        let unread: Vec<String> = self
+            .director
+            .awaited()
+            .filter(|path| !self.assets.contains_key(*path) && !self.broken.contains_key(*path))
+            .map(str::to_owned)
+            .collect();
+        for path in unread {
+            self.loader.request(&path);
+        }
+        let Self {
+            director,
+            assets,
+            broken,
+            ..
+        } = self;
+        director.arrive(|path| match assets.get(path) {
+            Some(sequence) => {
+                // Every class is asked for, not only the first.
+                let loading = sequence.spawned_classes().fold(false, |any, class| {
+                    any | crate::spawned::is_loading(world, class)
+                });
+                (!loading).then(|| Ok(sequence.clone()))
+            }
+            None => broken.get(path).map(|error| Err(error.clone())),
+        });
     }
 
     fn report(&mut self, notices: Vec<Notice>) {
@@ -140,6 +231,12 @@ pub fn advance(world: &mut World, delta_seconds: f64) -> Vec<Signal> {
     else {
         return Vec::new();
     };
+    // Time the sequences dilate runs their own playheads undilated, and the
+    // clock players follow with them.
+    let delta_seconds = delta_seconds / f64::from(playback.director.dilation());
+    playback.clock += delta_seconds;
+    crate::net::follow(&mut playback, world);
+    playback.receive(world);
     let Playback {
         director, cache, ..
     } = &mut playback;
@@ -155,16 +252,57 @@ pub fn advance(world: &mut World, delta_seconds: f64) -> Vec<Signal> {
     signals
 }
 
+/// Apply what the director has now, between ticks (the movie driver, whose
+/// first frame comes before any tick). What it signals is published by the
+/// next step.
+pub(crate) fn apply_now(world: &mut World) {
+    let signals = advance(world, 0.0);
+    with_playback(world, |playback| playback.held.extend(signals));
+}
+
 /// The frame's step: start the level's sequences, then advance.
 pub fn run(cx: &mut SystemContext<'_>) {
     let world = &mut *cx.world;
+    preload_players(world);
     start_players(world);
-    let signals = advance(world, f64::from(cx.delta_seconds));
+    let mut signals = with_playback(world, |playback| std::mem::take(&mut playback.held));
+    signals.extend(advance(world, f64::from(cx.delta_seconds)));
     crate::events::publish(cx.events, signals);
+}
+
+/// Ask for the sequence of every player component new to the session, so a
+/// script that plays one later does not wait for the disk.
+fn preload_players(world: &mut World) {
+    let new: Vec<(Entity, String)> = {
+        let playback = world.query::<&Playback>().next();
+        world
+            .query::<&SequencePlayerComponent>()
+            .filter(|(entity, p)| {
+                !p.sequence.is_empty()
+                    && playback
+                        .as_ref()
+                        .is_none_or(|(_, held)| !held.preloaded.contains(entity))
+            })
+            .map(|(entity, p)| (entity, p.sequence.to_string()))
+            .collect()
+    };
+    if new.is_empty() {
+        return;
+    }
+    with_playback(world, |playback| {
+        for (entity, path) in new {
+            playback.preloaded.insert(entity);
+            playback.preload(&path);
+        }
+    });
 }
 
 /// Start the sequence of each `play_on_start` player that has not played yet.
 fn start_players(world: &mut World) {
+    // A player's machine plays what the server says it plays.
+    if !pulsar_class::replication::has_authority(world) {
+        return;
+    }
     let players: Vec<(Entity, String, Vec<RoleBinding>)> = world
         .query::<&SequencePlayerComponent>()
         .filter(|(entity, p)| {

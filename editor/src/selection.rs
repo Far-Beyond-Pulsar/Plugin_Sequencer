@@ -124,7 +124,10 @@ impl Selection {
         self.tracks.retain(|id| sequence.track(*id).is_some());
         self.bindings.retain(|id| sequence.binding(*id).is_some());
         self.sections.retain(|id| {
-            sequence.shots.iter().any(|s| s.id == *id) || sequence.subsequence(*id).is_some()
+            sequence.shots.iter().any(|s| s.id == *id)
+                || sequence.subsequence(*id).is_some()
+                || sequence.is_span(*id)
+                || sequence.marker(*id).is_some()
         });
         self.folders.retain(|id| sequence.folder(*id).is_some());
     }
@@ -147,6 +150,8 @@ pub fn key_ids(data: &TrackData) -> impl Iterator<Item = Id> + '_ {
     let (keys, events) = match data {
         TrackData::Property { keys, .. } => (keys.as_slice(), [].as_slice()),
         TrackData::Events(events) => ([].as_slice(), events.as_slice()),
+        // Clips and subtitles are picked as sections.
+        TrackData::Clips { .. } | TrackData::Subtitles(_) => ([].as_slice(), [].as_slice()),
     };
     keys.iter().map(|k| k.id).chain(events.iter().map(|e| e.id))
 }

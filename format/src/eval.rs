@@ -1,4 +1,6 @@
-use crate::{Id, Interp, Key, Sequence, Tick, TrackData, Value};
+use crate::{
+    slope_at, Id, Interp, Key, Sequence, Side, Tick, TrackData, Value, TICKS_PER_SECOND,
+};
 
 /// What a track has a property of a binding hold.
 #[derive(Debug, PartialEq)]
@@ -71,7 +73,9 @@ pub fn evaluate(keys: &[Key], t: Tick) -> Option<Value> {
             Interp::Linear => p0 + (p1 - p0) * x,
             Interp::Ease => p0 + (p1 - p0) * x * x * (3.0 - 2.0 * x),
             _ => {
-                let (m0, m1) = (slope(keys, i, c) * span, slope(keys, next, c) * span);
+                let seconds = span / TICKS_PER_SECOND as f64;
+                let m0 = slope_at(keys, i, c, Side::Leave) * seconds;
+                let m1 = slope_at(keys, next, c, Side::Arrive) * seconds;
                 let (x2, x3) = (x * x, x * x * x);
                 p0 * (2.0 * x3 - 3.0 * x2 + 1.0)
                     + m0 * (x3 - 2.0 * x2 + x)
@@ -80,16 +84,4 @@ pub fn evaluate(keys: &[Key], t: Tick) -> Option<Value> {
             }
         }
     })))
-}
-
-/// The Catmull-Rom slope of channel `c` at key `j`, per tick; flat at the ends.
-fn slope(keys: &[Key], j: usize, c: usize) -> f64 {
-    if j == 0 || j + 1 >= keys.len() {
-        return 0.0;
-    }
-    let (p, n) = (&keys[j - 1], &keys[j + 1]);
-    match (p.value.channels().get(c), n.value.channels().get(c)) {
-        (Some(p0), Some(n0)) if n.t > p.t => (n0 - p0) / (n.t - p.t) as f64,
-        _ => 0.0,
-    }
 }

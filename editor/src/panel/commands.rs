@@ -58,7 +58,7 @@ impl SequencerEditor {
     pub(super) fn value_at_playhead(&self, track: Id) -> Option<Value> {
         match &self.model.sequence.track(track)?.data {
             TrackData::Property { keys, .. } => evaluate(keys, self.model.time),
-            TrackData::Events(_) => None,
+            TrackData::Events(_) | TrackData::Clips { .. } | TrackData::Subtitles(_) => None,
         }
     }
 
@@ -72,6 +72,8 @@ impl SequencerEditor {
         self.model.edit(|s| {
             s.delete_keys(&selected.keys);
             s.delete_shots(&selected.sections);
+            s.remove_spans(&selected.sections);
+            s.remove_markers(&selected.sections);
             s.remove_subsequences(&selected.sections);
             s.remove_tracks(&selected.tracks);
             s.remove_bindings(&selected.bindings);
@@ -168,7 +170,9 @@ impl SequencerEditor {
         let binding = tracks
             .first()
             .map(|t| t.binding)
-            .filter(|b| selected.bindings.is_empty() && tracks.iter().all(|t| t.binding == *b));
+            .filter(|b| selected.bindings.is_empty() && tracks.iter().all(|t| t.binding == *b))
+            // World tracks are in no folder.
+            .filter(|b| *b != sequencer_format::WORLD_BINDING);
         // Beside what goes in: the folder they share.
         let shared = |folders: Vec<Option<Id>>| {
             let first = folders.first().copied().flatten();
@@ -328,6 +332,10 @@ impl SequencerEditor {
 
     /// Key `track` at the playhead with the value the level has now.
     pub(super) fn key_from_level(&mut self, track: Id) {
+        // The level holds nothing of the world's tracks.
+        if self.key_world(track) {
+            return;
+        }
         let Some(found) = self.model.sequence.track(track) else {
             return;
         };

@@ -5,26 +5,45 @@
 //! key. A track names its target by binding, component class and property;
 //! nothing here knows any component.
 
+mod blend;
+mod branch;
 mod clipboard;
+mod clips;
+mod curve;
+mod dissolve;
 mod edit;
 mod eval;
 mod folders;
 mod migrate;
 mod nest;
 mod pose;
+mod queue;
+mod record;
 mod retime;
+mod spawned;
 mod subsequence;
 mod value;
+mod world_tracks;
 
 use serde::{Deserialize, Serialize};
 
+pub use branch::{ChoiceOption, MarkerAction};
+pub use clips::{wrap_loop, ActiveClip, SubtitleClip, TimelineClip, SAFE_AREA};
 pub use clipboard::{
     Clip, ClipObject, ClipShot, ClipTrack, Onto, Pasted, Picked, CLIP_KIND, CLIP_VERSION,
 };
+pub use blend::BlendCurve;
+pub use curve::{slope_at, Side, Tangents};
 pub use eval::{evaluate, PropertyValue};
+pub use world_tracks::{
+    dilation_of, fade_of, Fade, WorldTrack, DILATION_RANGE, WORLD, WORLD_BINDING,
+};
 pub use folders::{Folder, FOLDER_COLORS};
 pub use nest::MAX_DEPTH;
 pub use pose::{Posed, Values};
+pub use queue::{Quality, RenderEntry, RenderQueue, QUEUE_EXTENSION};
+pub use record::{reduce, unwrap_degrees};
+pub use spawned::Spawnable;
 pub use subsequence::{next_take_path, SubSequence, RATE_RANGE};
 pub use value::Value;
 
@@ -87,6 +106,18 @@ pub struct PlaySettings {
     /// Put driven properties back at the end instead of leaving the last values.
     pub restore_at_end: bool,
     pub skippable: bool,
+    /// Gameplay input is not read while it plays, but for `skip_action`.
+    pub lock_input: bool,
+    /// The screen widgets are hidden while it plays.
+    pub hide_hud: bool,
+    /// The input action that still arrives while input is locked, when the
+    /// sequence can be skipped; a game skips on it (`sequence::skip_current`).
+    pub skip_action: String,
+    /// Seconds the view takes from gameplay to the sequence's first camera.
+    pub blend_in: f64,
+    /// Seconds it takes back to gameplay, at the end of the sequence.
+    pub blend_out: f64,
+    pub blend_curve: BlendCurve,
 }
 
 impl Default for PlaySettings {
@@ -98,6 +129,12 @@ impl Default for PlaySettings {
             rate: 1.0,
             restore_at_end: false,
             skippable: true,
+            lock_input: false,
+            hide_hud: false,
+            skip_action: "Skip".into(),
+            blend_in: 0.0,
+            blend_out: 0.0,
+            blend_curve: BlendCurve::default(),
         }
     }
 }
@@ -118,6 +155,8 @@ pub enum Target {
     Object(String),
     /// A named slot the play call fills; `default` is used when it does not.
     Role { default: Option<String> },
+    /// An object made for the play and removed when it ends.
+    Spawned(Spawnable),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,6 +193,13 @@ pub enum TrackData {
     },
     /// Methods called on the bound object's components.
     Events(Vec<EventKey>),
+    /// Stretches of assets, played by the timeline driver named `driver`.
+    Clips {
+        driver: String,
+        clips: Vec<TimelineClip>,
+    },
+    /// Lines on screen.
+    Subtitles(Vec<SubtitleClip>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +211,10 @@ pub enum Interp {
     Auto,
     /// Flat tangents.
     Ease,
+    /// A cubic with tangents set by hand, both sides in one line.
+    User,
+    /// A cubic with tangents set by hand, each side its own.
+    Break,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,6 +225,9 @@ pub struct Key {
     /// Shape of the segment leaving this key.
     #[serde(default)]
     pub interp: Interp,
+    /// The tangents of a [`Interp::User`] or [`Interp::Break`] key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tangents: Option<Box<Tangents>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -195,6 +248,9 @@ pub struct Shot {
     pub start: Tick,
     /// The camera object's binding.
     pub camera: Id,
+    /// Ticks the picture before this cut dissolves over; 0 is a plain cut.
+    #[serde(default, skip_serializing_if = "dissolve::is_cut")]
+    pub dissolve: Tick,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -202,6 +258,9 @@ pub struct Marker {
     pub id: Id,
     pub t: Tick,
     pub name: String,
+    /// What playing does on reaching it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<MarkerAction>,
 }
 
 impl Sequence {
@@ -244,6 +303,11 @@ impl Sequence {
             match &mut track.data {
                 TrackData::Property { keys, .. } => keys.sort_by_key(|k| k.t),
                 TrackData::Events(events) => events.sort_by_key(|e| e.t),
+                TrackData::Clips { clips, .. } => {
+                    clips.iter_mut().for_each(TimelineClip::bound);
+                    clips.sort_by_key(|c| c.start);
+                }
+                TrackData::Subtitles(lines) => lines.sort_by_key(|l| l.start),
             }
         }
         self.shots.sort_by_key(|s| s.start);
@@ -259,6 +323,8 @@ impl Sequence {
         let keys = self.tracks.iter().flat_map(|t| match &t.data {
             TrackData::Property { keys, .. } => keys.iter().map(|k| k.id).collect::<Vec<_>>(),
             TrackData::Events(events) => events.iter().map(|e| e.id).collect(),
+            TrackData::Clips { clips, .. } => clips.iter().map(|c| c.id).collect(),
+            TrackData::Subtitles(lines) => lines.iter().map(|l| l.id).collect(),
         });
         self.bindings
             .iter()

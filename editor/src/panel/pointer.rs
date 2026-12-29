@@ -86,7 +86,17 @@ impl SequencerEditor {
             cx.notify();
             return;
         }
+        if self.grab_span(event) {
+            cx.notify();
+            return;
+        }
         if y >= HEAD_HEIGHT && self.grab_sub(event, window, cx) {
+            cx.notify();
+            return;
+        }
+        if let Some(index) = super::dissolve::handle_at(&self.model.sequence, view, x, y) {
+            self.model.begin();
+            self.drag = Some(Drag::Dissolve { index });
             cx.notify();
             return;
         }
@@ -199,6 +209,11 @@ impl SequencerEditor {
             cx.notify();
             return;
         }
+        if matches!(self.drag, Some(Drag::Span(_))) {
+            self.drag_span(t);
+            cx.notify();
+            return;
+        }
         if matches!(self.drag, Some(Drag::Sub { .. })) {
             self.drag_sub(t);
             cx.notify();
@@ -284,6 +299,9 @@ impl SequencerEditor {
                     model.changed();
                 }
             }
+            Some(Drag::Dissolve { index }) => {
+                super::dissolve::drag(model, view, *index, t);
+            }
             Some(Drag::Box { from, to, held }) => {
                 *to = (x, y);
                 let keys =
@@ -306,7 +324,7 @@ impl SequencerEditor {
                 Arc::make_mut(&mut model.sequence).set_key(track, t, value);
                 model.changed();
             }
-            Some(Drag::Overview | Drag::Sub { .. } | Drag::Rows { .. }) | None => {}
+            Some(Drag::Overview | Drag::Sub { .. } | Drag::Rows { .. } | Drag::Span(_)) | None => {}
         }
         cx.notify();
     }
@@ -319,6 +337,7 @@ impl SequencerEditor {
 
     pub(super) fn end_drag(&mut self) {
         self.drag = None;
+        self.curves.end_drag();
         self.model.commit();
     }
 

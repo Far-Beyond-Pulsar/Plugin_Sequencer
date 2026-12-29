@@ -6,7 +6,7 @@ name = "Sequencer"
 description = "Timelines that animate component properties, call component methods and cut between cameras, for cutscenes and ambient animation"
 enabled_by_default = true
 provides = [
-    { id = "pulsar.sequencer.classes", kind = "class", members = ["SequencePlayerComponent"], version = 1 },
+    { id = "pulsar.sequencer.classes", kind = "class", members = ["SequencePlayerComponent", "SequenceStateComponent"], version = 1 },
 ]
 
 # The plugin's root crate (the package in this directory): the one place it

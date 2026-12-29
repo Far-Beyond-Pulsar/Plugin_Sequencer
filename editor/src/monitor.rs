@@ -392,6 +392,10 @@ impl Monitors {
             };
             let target = Arc::new(target);
             let engine = engine(scene);
+            // A filmstrip frame is one camera, not a dissolve from the last.
+            if let Ok(mut engine) = engine.lock() {
+                engine.set_view_transitions(false);
+            }
             let Some(mailbox) = mailbox(&engine) else {
                 return false;
             };

@@ -11,7 +11,8 @@ use pulsar_world_registry::instances::resolve_instance;
 use pulsar_world_registry::{any_to_json, json_to_any, WorldComponentRegistration};
 use sequencer_format::{Value, TRANSFORM};
 
-use crate::director::{PropertyRef, Stage};
+use crate::director::{PropertyRef, SpawnState, Stage};
+use crate::staging::Staging;
 
 /// The properties looked up so far, so playback does not rebuild a class's
 /// property list every frame.
@@ -179,6 +180,67 @@ impl Stage for WorldStage<'_> {
         Ok(())
     }
 
+    fn set_view_weight(&mut self, weight: f32) {
+        let held: Vec<Entity> = self
+            .world
+            .query::<&ViewOverride>()
+            .map(|(entity, _)| entity)
+            .collect();
+        for entity in held {
+            self.world.insert(entity, ViewOverride { weight });
+        }
+    }
+
+    fn preload(&mut self, sequence: &sequencer_format::Sequence) {
+        crate::clip_stage::preload(sequence);
+    }
+
+    fn evaluate_clips(
+        &mut self,
+        driver: &str,
+        calls: &[crate::director::ClipCall],
+        mode: pulsar_timeline::EvalMode,
+    ) -> Result<(), String> {
+        crate::clip_stage::evaluate(self.world, driver, calls, mode)
+    }
+
+    fn release_clips(
+        &mut self,
+        driver: &str,
+        keys: &[(crate::director::PlayId, sequencer_format::Id)],
+    ) {
+        crate::clip_stage::release(self.world, driver, keys);
+    }
+
+    fn subtitle(
+        &mut self,
+        key: (crate::director::PlayId, sequencer_format::Id),
+        line: Option<&sequencer_format::SubtitleClip>,
+    ) {
+        crate::clip_stage::subtitle(self.world, key, line);
+    }
+
+    fn set_staging(&mut self, staging: &Staging) {
+        crate::staging::set(self.world, staging);
+    }
+
+    fn set_dissolve(&mut self, weight: f32, hold: u64) {
+        crate::dissolve::set(self.world, weight, hold);
+    }
+
+    fn spawn(
+        &mut self,
+        object: &str,
+        name: &str,
+        spawn: &sequencer_format::Spawnable,
+    ) -> SpawnState {
+        crate::spawned::spawn(self.world, object, name, spawn)
+    }
+
+    fn despawn(&mut self, object: &str) {
+        crate::spawned::despawn(self.world, object);
+    }
+
     fn set_view(&mut self, object: Option<&str>) {
         let held: Vec<Entity> = self
             .world
@@ -189,7 +251,7 @@ impl Stage for WorldStage<'_> {
             self.world.remove::<ViewOverride>(entity);
         }
         if let Some(entity) = object.and_then(|id| self.world.entity_for(id)) {
-            self.world.insert(entity, ViewOverride);
+            self.world.insert(entity, ViewOverride::default());
         }
     }
 }

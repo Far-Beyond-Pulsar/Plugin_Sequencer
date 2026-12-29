@@ -18,7 +18,7 @@ use std::time::Duration;
 use gpui::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
 use pulsar_mcp::{Annotations, McpToolRegistration, ToolResult};
 use sequencer_format::{
-    seconds_to_ticks, ticks_to_seconds, Id, Interp, Sequence, Target, Tick, TrackData, Value,
+    seconds_to_ticks, ticks_to_seconds, Id, Sequence, Target, Tick, TrackData, Value,
 };
 use serde_json::{json, Map, Value as Json};
 
@@ -312,6 +312,9 @@ fn describe_track(sequence: &Sequence, id: Id, keys: bool) -> Option<Json> {
                 out.insert("keys".into(), json!(events));
             }
         }
+        data @ (TrackData::Clips { .. } | TrackData::Subtitles(_)) => {
+            clips::describe_track(data, &mut out);
+        }
     }
     Some(Json::Object(out))
 }
@@ -332,6 +335,9 @@ fn inspect(
             let target = match &b.target {
                 Target::Object(object) => json!({ "object": object }),
                 Target::Role { default } => json!({ "role": true, "default": default }),
+                Target::Spawned(spawn) => {
+                    json!({ "spawned": spawn.class, "position": spawn.position })
+                }
             };
             let tracks: Vec<Json> = sequence
                 .tracks
@@ -358,6 +364,7 @@ fn inspect(
                 "start": seconds(s.start),
                 "end": seconds(sequence.shot_end(i)),
                 "camera": s.camera,
+                "dissolve": seconds(sequence.dissolve_length(i)),
             })
         })
         .collect();
@@ -414,15 +421,14 @@ fn inspect(
         })).collect::<Vec<_>>(),
         "bindings": bindings,
         "cuts": cuts,
-        "markers": sequence.markers.iter()
-            .map(|m| json!({ "id": m.id, "time": seconds(m.t), "name": m.name }))
-            .collect::<Vec<_>>(),
+        "markers": clips::describe_markers(sequence),
         "subsequences": subsequences,
         "selection": selection_json(&model.selection),
         "solo": model.solo,
         "can_undo": model.can_undo(),
         "can_redo": model.can_redo(),
     });
+    look::describe(editor, &mut out, keys);
     if flag(args, "level_objects") == Some(true) {
         let scene = model
             .scene()
@@ -499,6 +505,19 @@ fn object(
         }
         "add_role" => {
             editor.new_role();
+            if let Some(name) = text(args, "name") {
+                if let Some(&id) = editor.model.selection.bindings.first() {
+                    editor.rename_item(id, name);
+                }
+            }
+        }
+        "add_spawned" => {
+            let class = need(args, "class")?;
+            let known = super::objects::class_names();
+            if !known.iter().any(|name| name == class) {
+                return Err(format!("no class `{class}`; the classes are {known:?}"));
+            }
+            editor.add_spawned(class);
             if let Some(name) = text(args, "name") {
                 if let Some(&id) = editor.model.selection.bindings.first() {
                     editor.rename_item(id, name);
@@ -673,13 +692,7 @@ fn keys(
                 },
             );
             match action {
-                "interp" => editor.set_interp(match need(args, "interp")? {
-                    "auto" => Interp::Auto,
-                    "ease" => Interp::Ease,
-                    "linear" => Interp::Linear,
-                    "step" => Interp::Step,
-                    other => return Err(format!("unknown `interp`: {other}")),
-                }),
+                "interp" => editor.set_interp(look::interp(need(args, "interp")?)?),
                 "toggle_required" => editor.toggle_required(),
                 _ => editor.delete_selection(),
             }
@@ -719,6 +732,13 @@ fn cuts(
             let camera = binding(editor, args, "camera")?;
             editor.set_shot_camera(index, camera);
         }
+        "dissolve" => {
+            let id = editor.model.sequence.shots[shot(editor, args)?].id;
+            let length = time(editor, args, "length").ok_or("`length` is required")?;
+            editor.model.edit(|s| {
+                s.set_dissolve(id, length);
+            });
+        }
         "remove" => {
             let id = editor.model.sequence.shots[shot(editor, args)?].id;
             select_only(
@@ -731,26 +751,6 @@ fn cuts(
             editor.delete_selection();
         }
         action => return Err(unknown(action)),
-    }
-    Ok(json!({}))
-}
-
-fn marker(
-    editor: &mut SequencerEditor,
-    call: &Call<'_>,
-    _: &mut Context<SequencerEditor>,
-) -> Result<Json, String> {
-    if let Some(t) = time(editor, call.args, "time") {
-        editor.model.seek(t);
-    }
-    match text(call.args, "name") {
-        Some(name) => {
-            let t = editor.model.time;
-            editor.model.edit(|s| {
-                s.add_marker(t, name);
-            });
-        }
-        None => editor.add_marker(),
     }
     Ok(json!({}))
 }
@@ -961,6 +961,7 @@ fn clipboard(
                         keys.iter().map(|k| (k.id, k.t)).collect::<Vec<_>>()
                     }
                     TrackData::Events(events) => events.iter().map(|e| (e.id, e.t)).collect(),
+                    TrackData::Clips { .. } | TrackData::Subtitles(_) => Vec::new(),
                 })
                 .filter(|(id, _)| keys.contains(id))
                 .map(|(_, t)| t)
@@ -1073,6 +1074,7 @@ fn settings(
     cx: &mut Context<SequencerEditor>,
 ) -> Result<Json, String> {
     let args = call.args;
+    let staging = look::settings_change(args)?;
     if let Some(level) = text(args, "level") {
         if editor.model.sequence.level_locked() {
             return Err("the level is fixed once the sequence has content".into());
@@ -1111,6 +1113,7 @@ fn settings(
                 *value = on;
             }
         }
+        staging(settings);
     });
     Ok(json!({}))
 }
@@ -1321,6 +1324,11 @@ macro_rules! schema {
     };
 }
 
+mod clips;
+mod look;
+mod record;
+mod render;
+
 fn tool(
     origin: &'static str,
     name: &'static str,
@@ -1343,7 +1351,7 @@ fn tool(
 
 /// Every tool, for the plugin to register as `origin`.
 pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
-    vec![
+    let mut all = vec![
         tool(
             origin,
             "sequencer_list",
@@ -1390,7 +1398,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             "Set the sequence's duration in seconds, its level (only while it is empty; the level is opened) and how the game plays it.",
             schema!(
                 "",
-                r#""duration":{"type":"number","description":"Seconds."},"level":{"type":"string","description":"Project-relative level path."},"layered":{"type":"boolean","description":"Plays beside others instead of replacing."},"interruptible":{"type":"boolean","description":"A later sequence may replace it."},"skippable":{"type":"boolean","description":"May be skipped."},"looping":{"type":"boolean","description":"Loops in game."},"restore_at_end":{"type":"boolean","description":"Put driven properties back when it ends."}"#
+                r#""duration":{"type":"number","description":"Seconds."},"level":{"type":"string","description":"Project-relative level path."},"layered":{"type":"boolean","description":"Plays beside others instead of replacing."},"interruptible":{"type":"boolean","description":"A later sequence may replace it."},"skippable":{"type":"boolean","description":"May be skipped."},"looping":{"type":"boolean","description":"Loops in game."},"restore_at_end":{"type":"boolean","description":"Put driven properties back when it ends."},"lock_input":{"type":"boolean","description":"No gameplay input while it plays, but for skip_action."},"hide_hud":{"type":"boolean","description":"Hide the HUD while it plays."},"skip_action":{"type":"string","description":"The input action let through while locked."},"blend_in":{"type":"number","description":"Seconds from gameplay's view to the first camera."},"blend_out":{"type":"number","description":"Seconds back to gameplay's view at the end."},"blend_curve":{"type":"string","enum":["linear","ease_in","ease_out","ease_in_out"],"description":"Shape of the blends."}"#
             ),
             Annotations::WRITES_IDEMPOTENT,
             on_editor!(settings),
@@ -1399,10 +1407,10 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_object",
             "Add and bind objects and roles",
-            "add (a level object), add_role (a slot filled when played), rename, set_object (the object, or a role's default), clear_default, make_role, fix_to_object, remove (with its tracks and cuts).",
+            "add (a level object), add_role (a slot filled when played), add_spawned (an object of `class` made for the play and removed after it), rename, set_object (the object, or a role's default), clear_default, make_role, fix_to_object, remove (with its tracks and cuts).",
             schema!(
                 r#""action""#,
-                r#""action":{"type":"string","enum":["add","add_role","rename","set_object","clear_default","make_role","fix_to_object","remove"],"description":"What to do."},"id":{"type":"integer","description":"Binding id."},"object":{"type":"string","description":"Level object id or name."},"name":{"type":"string","description":"New name."}"#
+                r#""action":{"type":"string","enum":["add","add_role","add_spawned","rename","set_object","clear_default","make_role","fix_to_object","remove"],"description":"What to do."},"id":{"type":"integer","description":"Binding id."},"object":{"type":"string","description":"Level object id or name."},"class":{"type":"string","description":"Class name, for add_spawned."},"name":{"type":"string","description":"New name."}"#
             ),
             Annotations::DESTRUCTIVE,
             on_editor!(object),
@@ -1426,7 +1434,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             "set a key (`track`, `value`, `time`), from_level (key the value the level has now), move (by `delta` seconds), offset (add `delta` to a numeric `channel`), interp, toggle_required (events fired even when skipped), delete. Without `ids` the selected keys are used.",
             schema!(
                 r#""action""#,
-                r#""action":{"type":"string","enum":["set","from_level","move","offset","interp","toggle_required","delete"],"description":"What to do."},"track":{"type":"integer","description":"Track id, for set and from_level."},"ids":{"type":"array","items":{"type":"integer"},"description":"Key ids."},"time":{"type":"number","description":"Seconds; default the playhead."},"value":{"description":"Number, boolean, text or 2 to 4 numbers."},"delta":{"type":"number","description":"Seconds for move, value for offset."},"channel":{"type":"integer","description":"Which number of a vector, from 0."},"interp":{"type":"string","enum":["auto","ease","linear","step"],"description":"Shape after each key."}"#
+                r#""action":{"type":"string","enum":["set","from_level","move","offset","interp","toggle_required","delete"],"description":"What to do."},"track":{"type":"integer","description":"Track id, for set and from_level."},"ids":{"type":"array","items":{"type":"integer"},"description":"Key ids."},"time":{"type":"number","description":"Seconds; default the playhead."},"value":{"description":"Number, boolean, text or 2 to 4 numbers."},"delta":{"type":"number","description":"Seconds for move, value for offset."},"channel":{"type":"integer","description":"Which number of a vector, from 0."},"interp":{"type":"string","enum":["auto","user","break","ease","linear","step"],"description":"Shape after each key."}"#
             ),
             Annotations::DESTRUCTIVE,
             on_editor!(keys),
@@ -1435,10 +1443,10 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_cut",
             "Edit the camera cuts",
-            "cut (to `camera` at `time`), split the cut at `time`, move a cut's start, set_camera of a cut, remove a cut.",
+            "cut (to `camera` at `time`), split the cut at `time`, move a cut's start, set_camera of a cut, dissolve into a cut over `length` seconds (0: a plain cut; the outgoing picture is held still), remove a cut.",
             schema!(
                 r#""action""#,
-                r#""action":{"type":"string","enum":["cut","split","move","set_camera","remove"],"description":"What to do."},"id":{"type":"integer","description":"Cut id."},"camera":{"type":"integer","description":"Binding id of a camera object."},"time":{"type":"number","description":"Seconds; default the playhead."}"#
+                r#""action":{"type":"string","enum":["cut","split","move","set_camera","dissolve","remove"],"description":"What to do."},"length":{"type":"number","description":"Seconds, for dissolve."},"id":{"type":"integer","description":"Cut id."},"camera":{"type":"integer","description":"Binding id of a camera object."},"time":{"type":"number","description":"Seconds; default the playhead."}"#
             ),
             Annotations::DESTRUCTIVE,
             on_editor!(cuts),
@@ -1446,14 +1454,14 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
         tool(
             origin,
             "sequencer_marker",
-            "Add a marker",
-            "Add a named marker at `time`. Playing past it raises SequenceMarker in the game.",
+            "Edit markers and branching",
+            "Without `action`, add a named marker at `time`; playing past it raises SequenceMarker. set changes `id`: name, time, or what the playhead does there (kind jump or loop with `to`; choice with `options`, waiting for sequence::choose and taking `default` on a skip; none). remove deletes it.",
             schema!(
                 "",
-                r#""time":{"type":"number","description":"Seconds; default the playhead."},"name":{"type":"string","description":"Marker name."}"#
+                r#""action":{"type":"string","enum":["add","set","remove"],"description":"Default add."},"id":{"type":"integer","description":"Marker id."},"time":{"type":"number","description":"Seconds; default the playhead."},"name":{"type":"string","description":"Marker name."},"kind":{"type":"string","enum":["none","jump","loop","choice"]},"to":{"type":"string","description":"Marker name to jump or loop to."},"options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"to":{"type":"string"}}}},"default":{"type":"integer","description":"Option a skip takes."}"#
             ),
             Annotations::WRITES,
-            on_editor!(marker),
+            on_editor!(clips::marker),
         ),
         tool(
             origin,
@@ -1551,7 +1559,12 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             Annotations::WRITES_IDEMPOTENT,
             screenshot,
         ),
-    ]
+    ];
+    all.extend(look::tools(origin));
+    all.extend(clips::tools(origin));
+    all.extend(render::tools(origin));
+    all.extend(record::tools(origin));
+    all
 }
 
 #[cfg(test)]
@@ -1606,7 +1619,9 @@ mod tests {
         let added = run(object, json!({ "action": "add_role", "name": "Hero" })).unwrap();
         let hero = added["selection"]["bindings"][0].as_u64().unwrap();
         assert_eq!(added["changed"], true);
-        run(marker, json!({ "time": 1.0, "name": "beat" })).unwrap();
+        // Only a class of the project can be spawned.
+        assert!(run(object, json!({ "action": "add_spawned", "class": "Nope" })).is_err());
+        run(clips::marker, json!({ "time": 1.0, "name": "beat" })).unwrap();
         run(settings, json!({ "duration": 8.0, "looping": true })).unwrap();
         run(folders, json!({ "action": "new", "name": "Cast" })).unwrap();
         run(
@@ -1622,6 +1637,15 @@ mod tests {
         assert_eq!(read["folders"][0]["name"], "Cast");
         assert_eq!(read["markers"][0]["name"], "beat");
         assert_eq!(read["cuts"].as_array().unwrap().len(), 2);
+        let second = read["cuts"][1]["id"].clone();
+        run(
+            cuts,
+            json!({ "action": "dissolve", "id": second, "length": 0.5 }),
+        )
+        .unwrap();
+        let read = run(inspect, json!({})).unwrap();
+        assert_eq!(read["cuts"][1]["dissolve"], 0.5);
+        run(history, json!({ "action": "undo" })).unwrap();
 
         // One history: undo takes back the last edit.
         run(history, json!({ "action": "undo" })).unwrap();
@@ -1641,9 +1665,66 @@ mod tests {
         let read = run(inspect, json!({})).unwrap();
         assert_eq!(read["bindings"][0]["name"], "Hero");
 
+        // The look: world tracks, curves and staging settings.
+        run(
+            settings,
+            json!({ "lock_input": true, "blend_in": 0.5, "blend_curve": "linear" }),
+        )
+        .unwrap();
+        assert!(run(settings, json!({ "blend_out": -1.0 })).is_err());
+        let fade = run(
+            look::world,
+            json!({ "action": "set", "kind": "fade", "time": 0.0, "weight": 1.0 }),
+        )
+        .unwrap();
+        let (track, key) = (fade["track"].clone(), fade["key"].clone());
+        run(
+            look::curve,
+            json!({ "action": "tangent", "id": key, "channel": 3, "side": "leave", "slope": -2.0 }),
+        )
+        .unwrap();
+        let curve = run(look::curve, json!({ "action": "keys", "track": track })).unwrap();
+        assert_eq!(curve["keys"][0]["interp"], "User");
+        assert_eq!(curve["keys"][0]["leave"][3], -2.0);
+        run(
+            look::curve,
+            json!({ "action": "mode", "ids": [key], "interp": "constant" }),
+        )
+        .unwrap();
+        let read = run(inspect, json!({})).unwrap();
+        assert_eq!(read["settings"]["lock_input"], true);
+        assert_eq!(read["settings"]["blend_curve"], "linear");
+        assert_eq!(read["world_tracks"][0]["property"], "fade");
+        assert_eq!(read["world_tracks"][0]["keys"][0]["interp"], "Step");
+
         let sought = run(transport, json!({ "action": "seek", "time": 3.0 })).unwrap();
         assert_eq!(sought["time"], 3.0);
         assert!(run(subsequences, json!({ "action": "move", "id": 999 })).is_err());
         assert!(run(keys, json!({ "action": "delete" })).is_err());
+
+        // Subtitles, clips' tracks and branching.
+        let line = run(
+            clips::subtitle,
+            json!({ "action": "add", "text": "Hello", "speaker": "Ada", "time": 1.0 }),
+        )
+        .unwrap()["id"]
+            .clone();
+        run(
+            clips::subtitle,
+            json!({ "action": "set", "id": line, "text": "Hi", "length": 3.0 }),
+        )
+        .unwrap();
+        let read = run(inspect, json!({})).unwrap();
+        let marker = read["markers"][0]["id"].clone();
+        run(
+            clips::marker,
+            json!({ "action": "set", "id": marker, "kind": "loop", "to": "beat" }),
+        )
+        .unwrap();
+        let read = run(inspect, json!({})).unwrap();
+        assert_eq!(read["markers"][0]["kind"], "loop");
+        assert!(run(clips::clip, json!({ "action": "add", "path": "a.nothing" })).is_err());
+        run(clips::subtitle, json!({ "action": "remove", "id": line })).unwrap();
+        assert!(run(clips::subtitle, json!({ "action": "remove", "id": line })).is_err());
     }
 }

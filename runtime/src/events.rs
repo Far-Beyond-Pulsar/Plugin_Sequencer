@@ -15,6 +15,7 @@ const CLASS: &str = "SequencePlayerComponent";
 pub const STARTED: &str = "SequenceStarted";
 pub const MARKER: &str = "SequenceMarker";
 pub const ENDED: &str = "SequenceEnded";
+pub const CHOICE: &str = "SequenceChoice";
 
 /// The fields every one has: the playing entity (0 when none), the sequence
 /// file and the play id `sequence::play` returned.
@@ -69,6 +70,14 @@ inventory::submit! {
 inventory::submit! {
     ComponentEventRegistration {
         class_name: CLASS,
+        descriptor: || descriptor(CHOICE, Some("marker")),
+        declaration: || declaration(CHOICE, Some("marker")),
+    }
+}
+
+inventory::submit! {
+    ComponentEventRegistration {
+        class_name: CLASS,
         descriptor: || descriptor(ENDED, Some("outcome")),
         declaration: || declaration(ENDED, Some("outcome")),
     }
@@ -80,6 +89,7 @@ pub fn publish(hub: &EventHub, signals: Vec<Signal>) {
         let (name, extra) = match &signal.kind {
             SignalKind::Started => (STARTED, None),
             SignalKind::Marker(marker) => (MARKER, Some(marker.clone())),
+            SignalKind::Choice(marker) => (CHOICE, Some(marker.clone())),
             SignalKind::Ended(outcome) => (ENDED, Some(format!("{outcome:?}"))),
         };
         let values = || {
@@ -118,7 +128,7 @@ mod tests {
                 .unwrap();
             offered += 1;
         }
-        assert_eq!(offered, 3);
+        assert_eq!(offered, 4);
         hub.set_tap(true, 16);
         let signal = |kind| Signal {
             play: 1,

@@ -494,7 +494,21 @@ impl SequencerEditor {
                 || ("Events".into(), String::new(), false),
                 |e| (e.method.clone(), e.component.clone(), false),
             ),
+            data @ (TrackData::Clips { .. } | TrackData::Subtitles(_)) => {
+                (layout::track_name(data), String::new(), false)
+            }
         };
+        let add_line = matches!(found.data, TrackData::Subtitles(_)).then(|| {
+            Button::new(("seq-add-line", index))
+                .icon(IconName::Plus)
+                .tooltip("Add a subtitle at the playhead")
+                .ghost()
+                .xsmall()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.add_line(track);
+                    cx.notify();
+                }))
+        });
         let toggle = |id: &'static str, label: &'static str, tooltip: &'static str, on: bool| {
             Button::new((id, index))
                 .label(label)
@@ -542,6 +556,13 @@ impl SequencerEditor {
             this.key_from_level(track);
             cx.notify();
         }));
+        // A world track is named for what it does, not for a component.
+        let (name, component) = match sequencer_format::WorldTrack::of(&name) {
+            Some(kind) if component == sequencer_format::WORLD => {
+                (kind.label().to_owned(), component)
+            }
+            _ => (name, component),
+        };
         let values = self.value_fields(track, cx);
         let solo = self.solo_button(track, cx);
         let label = self.row_name(("seq-track-name", index), Kind::Track, track, cx);
@@ -563,6 +584,7 @@ impl SequencerEditor {
                         ),
                 )
                 .when(keyable, |row| row.child(values).child(key).child(curve))
+                .children(add_line)
                 .child(mute)
                 .child(solo)
                 .child(lock)
@@ -677,6 +699,8 @@ impl SequencerEditor {
                                 })),
                         )
                     })
+                    .child(self.world_button(cx))
+                    .child(self.clip_button(cx))
                     .child(
                         Button::new("seq-new-folder")
                             .icon(IconName::FolderPlus)
@@ -767,6 +791,9 @@ fn row_menu(
         "New folder".into(),
         Box::new(|this, _, _| this.new_folder()),
     );
+    if let Row::Object(binding) = row {
+        menu = super::clips::span_track_items(menu, entity, binding);
+    }
     if let Row::Folder(folder) = row {
         menu = item(
             menu,
