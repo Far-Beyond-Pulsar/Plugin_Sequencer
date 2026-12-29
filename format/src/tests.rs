@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 
 const S: Tick = TICKS_PER_SECOND;
@@ -200,4 +202,121 @@ fn the_level_changes_freely_until_there_is_content() {
     assert_eq!(Sequence::from_json(json.as_bytes()).unwrap(), seq);
     seq.bindings.clear();
     assert!(seq.set_level("maps/a.level"));
+}
+
+#[test]
+fn punching_a_camera_leaves_splits_elsewhere() {
+    let mut seq = Sequence::new("cuts");
+    let a = seq.add_binding("A", Target::Object("a".into()));
+    let b = seq.add_binding("B", Target::Object("b".into()));
+    seq.punch_camera(0, a);
+    seq.split_shot(2 * S);
+    seq.punch_camera(6 * S, b);
+    let cuts = |seq: &Sequence| -> Vec<(Tick, Id)> {
+        seq.shots.iter().map(|s| (s.start, s.camera)).collect()
+    };
+    assert_eq!(cuts(&seq), [(0, a), (2 * S, a), (6 * S, b)]);
+    // Retargeting a cut to its neighbour's camera joins just those two.
+    seq.punch_camera(6 * S, a);
+    assert_eq!(cuts(&seq), [(0, a), (2 * S, a)]);
+    // A new cut absorbs a following shot of the same camera.
+    seq.punch_camera(6 * S, b);
+    seq.punch_camera(4 * S, b);
+    assert_eq!(cuts(&seq), [(0, a), (2 * S, a), (4 * S, b)]);
+}
+
+#[test]
+fn an_edit_that_changes_nothing_keeps_redo() {
+    let (mut seq, track) = with_track();
+    let mut history = History::default();
+    let blank = seq.clone();
+    history.checkpoint(&seq);
+    seq.set_key(track, 0, Value::Number(1.0));
+    assert!(!history.drop_unchanged(&seq));
+    let keyed = seq.clone();
+    assert!(history.undo(&mut seq));
+    assert_eq!(seq, blank);
+
+    // A click on a key: a checkpoint, then nothing.
+    history.checkpoint(&seq);
+    assert!(history.drop_unchanged(&seq));
+    assert!(history.redo(&mut seq));
+    assert_eq!(seq, keyed);
+
+    // A real edit takes redo away.
+    history.undo(&mut seq);
+    history.checkpoint(&seq);
+    seq.add_marker(0, "m");
+    assert!(!history.drop_unchanged(&seq));
+    assert!(!history.can_redo());
+}
+
+#[test]
+fn keying_a_missing_track_or_an_existing_key_allocates_nothing() {
+    let (mut seq, track) = with_track();
+    seq.set_key(track, 0, Value::Number(1.0));
+    let before = seq.clone();
+    seq.set_key(track, 0, Value::Number(1.0));
+    assert!(seq.set_key(9999, 0, Value::Number(1.0)).is_none());
+    assert_eq!(seq, before);
+}
+
+#[derive(Default)]
+struct Level(BTreeMap<&'static str, Value>);
+
+impl Values<&'static str> for Level {
+    fn read(&self, key: &&'static str) -> Option<Value> {
+        self.0.get(key).cloned()
+    }
+    fn write(&mut self, key: &&'static str, value: &Value) -> Result<(), String> {
+        self.0.insert(key, value.clone());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_preview_gives_back_its_own_poses_and_keeps_what_others_wrote() {
+    let number = Value::Number;
+    let mut level = Level::default();
+    level.0.insert("moved", number(0.0));
+    level.0.insert("left", number(0.0));
+    let pose = || BTreeMap::from([("moved", number(7.0)), ("left", number(7.0))]);
+    let mut posed = Posed::default();
+    posed.pose(pose(), &mut level);
+    level.0.insert("moved", number(3.0));
+    posed.give_back(|_| true, &mut level);
+    assert_eq!(level.0["moved"], number(3.0), "the user's move");
+    assert_eq!(level.0["left"], number(0.0), "the pose");
+
+    // Posed again over an edit made while held, the edit is what comes back.
+    posed.pose(pose(), &mut level);
+    level.0.insert("moved", number(4.0));
+    posed.pose(pose(), &mut level);
+    assert_eq!(level.0["moved"], number(7.0));
+    posed.give_back(|key| *key == "moved", &mut level);
+    assert_eq!(level.0["moved"], number(4.0));
+    assert!(posed.holds(|key| *key == "left"));
+}
+
+#[test]
+fn a_sub_sequence_that_ended_holds_what_it_wrote_last() {
+    let mut parent = Sequence::new("parent");
+    parent.subsequences.push(SubSequence {
+        id: 100,
+        path: "child".into(),
+        start: 2 * S,
+    });
+    let (flat, problems) = parent.flatten(&mut |_| {
+        let (mut child, track) = with_track();
+        child.duration = 2 * S;
+        child.set_key(track, 0, Value::Number(1.0));
+        child.set_key(track, 2 * S, Value::Number(5.0));
+        Ok(child)
+    });
+    assert!(problems.is_empty());
+    let at = |t| flat.values_at(t).pop().map(|v| v.value);
+    assert_eq!(at(S), None);
+    assert_eq!(at(2 * S), Some(Value::Number(1.0)));
+    assert_eq!(at(9 * S), Some(Value::Number(5.0)));
+    assert!(parent.tracks.is_empty(), "the asset is as it was");
 }

@@ -17,6 +17,11 @@ pub struct SequencePlayerComponent {
     /// Play when the level starts.
     #[property(category = "Sequence")]
     pub play_on_start: bool,
+    /// Set once `play_on_start` has played, so a loaded game, or a level
+    /// returned to, does not play it again. Not a property: saved games carry
+    /// it, level files and the inspector do not show it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub started: bool,
 }
 
 impl Default for SequencePlayerComponent {
@@ -24,6 +29,7 @@ impl Default for SequencePlayerComponent {
         Self {
             sequence: SequenceAssetPath::default(),
             play_on_start: true,
+            started: false,
         }
     }
 }

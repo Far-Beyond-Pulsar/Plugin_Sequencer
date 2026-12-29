@@ -23,8 +23,8 @@ pub struct Playback {
     cache: PropertyCache,
     /// Loaded assets by project path.
     assets: HashMap<String, Arc<Sequence>>,
-    /// The player components already started.
-    started: HashSet<Entity>,
+    /// The player components already tried.
+    tried: HashSet<Entity>,
     notices: BTreeMap<String, String>,
 }
 
@@ -46,7 +46,8 @@ pub fn with_playback<R>(world: &mut World, f: impl FnOnce(&mut Playback) -> R) -
     f(&mut playback)
 }
 
-fn read(path: &str) -> Result<Sequence, String> {
+/// Read the sequence file at project path `path`.
+pub fn read(path: &str) -> Result<Sequence, String> {
     let root = engine_state::get_project_path().ok_or("no project is open")?;
     let bytes = engine_fs::virtual_fs::read_file(&PathBuf::from(root).join(path))
         .map_err(|error| format!("{error:#}"))?;
@@ -153,25 +154,43 @@ pub fn advance(world: &mut World, delta_seconds: f64) {
 /// The frame's step: start the level's sequences, then advance.
 pub fn run(cx: &mut SystemContext<'_>) {
     let world = &mut *cx.world;
+    start_players(world);
+    advance(world, f64::from(cx.delta_seconds));
+}
+
+/// Start the sequence of each `play_on_start` player that has not played yet.
+fn start_players(world: &mut World) {
     let players: Vec<(Entity, String)> = world
         .query::<&SequencePlayerComponent>()
         .filter(|(entity, p)| {
             p.play_on_start
+                && !p.started
                 && !p.sequence.is_empty()
                 && pulsar_scene_model::attachments::is_enabled(world, *entity)
         })
         .map(|(entity, p)| (entity, p.sequence.to_string()))
         .collect();
-    with_playback(world, |playback| {
-        for (entity, path) in players {
-            if playback.started.insert(entity) {
-                if let Err(error) = playback.play(&path, PlayOptions::default(), "the level") {
-                    tracing::warn!("sequencer: {error}");
+    let started: Vec<Entity> = with_playback(world, |playback| {
+        players
+            .into_iter()
+            .filter(|(entity, path)| {
+                // One attempt a session; only a play that began is saved.
+                if !playback.tried.insert(*entity) {
+                    return false;
                 }
-            }
-        }
+                playback
+                    .play(path, PlayOptions::default(), "the level")
+                    .inspect_err(|error| tracing::warn!("sequencer: {error}"))
+                    .is_ok()
+            })
+            .map(|(entity, _)| entity)
+            .collect()
     });
-    advance(world, f64::from(cx.delta_seconds));
+    for entity in started {
+        if let Some(mut player) = world.get_mut::<SequencePlayerComponent>(entity) {
+            player.started = true;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -220,5 +239,20 @@ mod tests {
         advance(world, 5.0);
         assert_eq!(x(world), 0.0, "restored");
         assert!(world.get::<ViewOverride>(cube).is_none());
+    }
+
+    #[test]
+    fn a_player_that_has_played_stays_played_through_its_saved_form() {
+        let fresh = SequencePlayerComponent::default();
+        let json = serde_json::to_value(&fresh).unwrap();
+        assert!(json.get("started").is_none(), "level files are unchanged");
+
+        let played = SequencePlayerComponent {
+            started: true,
+            ..fresh
+        };
+        let json = serde_json::to_value(&played).unwrap();
+        let loaded: SequencePlayerComponent = serde_json::from_value(json).unwrap();
+        assert!(loaded.started);
     }
 }

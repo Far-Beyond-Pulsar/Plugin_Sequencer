@@ -1,14 +1,28 @@
 //! The open sequence: edits with undo, the playhead, selection and saving.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use engine_backend::scene::SharedScene;
 
-use sequencer_format::{Id, Sequence, Target, Tick, TICKS_PER_SECOND};
+use sequencer_format::{History, Id, Sequence, Target, Tick, TICKS_PER_SECOND};
 
 use crate::level::{self, Preview, ViewportLook};
 
-const UNDO_STEPS: usize = 200;
+/// The sub-sequence files of a sequence, by project path.
+pub type Nested = BTreeMap<String, Result<Sequence, String>>;
+
+/// Read every file `sequence` nests, through `read`.
+pub fn read_nested(sequence: &Sequence, read: impl Fn(&str) -> Result<Sequence, String>) -> Nested {
+    let mut found = Nested::new();
+    sequence.flatten(&mut |path| {
+        found
+            .entry(path.to_owned())
+            .or_insert_with(|| read(path))
+            .clone()
+    });
+    found
+}
 
 pub struct Model {
     pub path: PathBuf,
@@ -26,8 +40,12 @@ pub struct Model {
     /// The last thing worth telling the user.
     pub status: String,
     pub dirty: bool,
-    undo: Vec<Sequence>,
-    redo: Vec<Sequence>,
+    history: History,
+    /// The sub-sequence files, as last read.
+    nested: Nested,
+    /// The sequence with those copied in, when it has any: what play shows.
+    /// Never saved.
+    flat: Option<Sequence>,
     revision: u64,
     posed: Option<(u64, Tick)>,
     preview: Preview,
@@ -59,8 +77,9 @@ impl Model {
             unreadable: false,
             status: "Opening…".into(),
             dirty: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            history: History::default(),
+            nested: Nested::new(),
+            flat: None,
             revision: 0,
             posed: None,
             preview: Preview::default(),
@@ -69,8 +88,9 @@ impl Model {
         }
     }
 
-    /// The file's bytes arrived; an empty or missing file is a new sequence.
-    pub fn loaded(&mut self, bytes: &[u8]) {
+    /// The file's bytes arrived, with the files it nests; an empty or
+    /// missing file is a new sequence.
+    pub fn loaded(&mut self, bytes: &[u8], nested: Nested) {
         self.loading = false;
         self.status.clear();
         // An untouched new file holds only the placeholder.
@@ -84,29 +104,57 @@ impl Model {
                 }
             }
         }
+        self.set_nested(nested);
+    }
+
+    /// The sub-sequence files were read again.
+    pub fn set_nested(&mut self, nested: Nested) {
+        self.nested = nested;
+        self.refresh_flat();
+        // Poses and pictures are of the old content.
+        self.revision += 1;
         self.posed = None;
+    }
+
+    fn refresh_flat(&mut self) {
+        if self.sequence.subsequences.is_empty() {
+            self.flat = None;
+            return;
+        }
+        let nested = &self.nested;
+        let (flat, problems) = self.sequence.flatten(&mut |path| {
+            nested
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| Err("not read yet".into()))
+        });
+        if !problems.is_empty() && !self.loading {
+            self.status = format!("Sub-sequence {}", problems.join("; "));
+        }
+        self.flat = Some(flat);
+    }
+
+    /// The sequence as it plays, sub-sequences included: what the preview
+    /// shows. Edits and saves go to [`Self::sequence`].
+    pub fn shown(&self) -> &Sequence {
+        self.flat.as_ref().unwrap_or(&self.sequence)
     }
 
     /// Remember the sequence before an edit.
     pub fn checkpoint(&mut self) {
-        self.undo.push(self.sequence.clone());
-        if self.undo.len() > UNDO_STEPS {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
+        self.history.checkpoint(&self.sequence);
     }
 
     /// Forget a checkpoint whose edit changed nothing.
     pub fn drop_unchanged_checkpoint(&mut self) {
-        if self.undo.last() == Some(&self.sequence) {
-            self.undo.pop();
-        }
+        self.history.drop_unchanged(&self.sequence);
     }
 
     /// Note that the sequence changed.
     pub fn changed(&mut self) {
         self.revision += 1;
         self.dirty = true;
+        self.refresh_flat();
     }
 
     /// The scene of the sequence's level, while it is open for editing.
@@ -122,17 +170,13 @@ impl Model {
         if self.sequence.level.is_none() && !self.sequence.is_empty() {
             self.sequence.level = level::open_path();
         }
-        if self.undo.last() == Some(&self.sequence) {
-            self.undo.pop();
-        } else {
+        if !self.history.drop_unchanged(&self.sequence) {
             self.changed();
         }
     }
 
     pub fn undo(&mut self) {
-        if let Some(previous) = self.undo.pop() {
-            self.redo
-                .push(std::mem::replace(&mut self.sequence, previous));
+        if self.history.undo(&mut self.sequence) {
             self.selected.clear();
             self.selected_shot = None;
             self.changed();
@@ -140,8 +184,7 @@ impl Model {
     }
 
     pub fn redo(&mut self) {
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.sequence, next));
+        if self.history.redo(&mut self.sequence) {
             self.selected.clear();
             self.selected_shot = None;
             self.changed();
@@ -149,11 +192,11 @@ impl Model {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.history.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.history.can_redo()
     }
 
     pub fn seek(&mut self, t: Tick) {
@@ -187,7 +230,7 @@ impl Model {
 
     /// The level object a binding poses.
     pub fn object_of(&self, binding: Id) -> Option<&str> {
-        match &self.sequence.binding(binding)?.target {
+        match &self.shown().binding(binding)?.target {
             Target::Object(id) => Some(id),
             Target::Role { default } => default.as_deref(),
         }
@@ -195,7 +238,7 @@ impl Model {
 
     /// The camera the sequence shows at the playhead.
     pub fn live_camera(&self) -> Option<Id> {
-        self.sequence.shot_at(self.time).map(|shot| shot.camera)
+        self.shown().shot_at(self.time).map(|shot| shot.camera)
     }
 
     /// Pose the level, if the playhead or the sequence moved since.
@@ -212,17 +255,13 @@ impl Model {
         if self.posed == Some(at) && !self.viewport.waiting() {
             return;
         }
-        self.preview.apply(&scene, &self.sequence, self.time);
+        let shown = self.flat.as_ref().unwrap_or(&self.sequence);
+        self.preview.apply(&scene, shown, self.time);
         self.posed = Some(at);
         if self.looking {
             let camera = self
-                .sequence
-                .shot_at(self.time)
-                .and_then(|shot| self.sequence.binding(shot.camera))
-                .and_then(|binding| match &binding.target {
-                    Target::Object(id) => Some(id),
-                    Target::Role { default } => default.as_ref(),
-                })
+                .live_camera()
+                .and_then(|camera| self.object_of(camera))
                 .and_then(|id| level::camera_pose(&scene.read().world, id));
             match camera {
                 Some(camera) => self.viewport.look(self.sequence.level.as_deref(), camera),

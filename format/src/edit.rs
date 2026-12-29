@@ -34,7 +34,7 @@ impl Sequence {
     /// Set the key of property track `track` at `t`, adding it if there is
     /// none. `None` for a missing, locked or non-property track.
     pub fn set_key(&mut self, track: Id, t: Tick, value: Value) -> Option<Id> {
-        let id = self.alloc_id();
+        let new_id = self.next_id + 1;
         let track = self.tracks.iter_mut().find(|tr| tr.id == track)?;
         if track.locked {
             return None;
@@ -56,13 +56,14 @@ impl Sequence {
                 keys.insert(
                     i,
                     Key {
-                        id,
+                        id: new_id,
                         t,
                         value,
                         interp,
                     },
                 );
-                Some(id)
+                self.alloc_id();
+                Some(new_id)
             }
         }
     }
@@ -151,6 +152,8 @@ impl Sequence {
         }
         if current.start == t {
             current.camera = camera;
+            self.join_shot(index);
+            self.join_shot(index - 1);
         } else {
             let id = self.alloc_id();
             self.shots.insert(
@@ -161,8 +164,8 @@ impl Sequence {
                     camera,
                 },
             );
+            self.join_shot(index + 1);
         }
-        self.merge_shots();
     }
 
     /// Split the shot under `t`, so its second half can change camera.
@@ -208,10 +211,17 @@ impl Sequence {
         }
     }
 
-    /// Join neighbouring shots that show the same camera.
-    fn merge_shots(&mut self) {
-        self.shots
-            .dedup_by(|later, earlier| later.camera == earlier.camera);
+    /// Drop the cut of shot `index` if it shows the camera already on air.
+    /// Only the cut just changed is joined: other splits are the user's.
+    fn join_shot(&mut self, index: usize) {
+        let same = index > 0
+            && self
+                .shots
+                .get(index)
+                .is_some_and(|shot| shot.camera == self.shots[index - 1].camera);
+        if same {
+            self.shots.remove(index);
+        }
     }
 
     pub fn add_marker(&mut self, t: Tick, name: impl Into<String>) -> Id {

@@ -7,13 +7,17 @@
 
 mod edit;
 mod eval;
+mod history;
 mod nest;
+mod pose;
 mod value;
 
 use serde::{Deserialize, Serialize};
 
-pub use eval::evaluate;
+pub use eval::{evaluate, PropertyValue};
+pub use history::History;
 pub use nest::MAX_DEPTH;
+pub use pose::{Posed, Values};
 pub use value::Value;
 
 pub const EXTENSION: &str = "sequence";

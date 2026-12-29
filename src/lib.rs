@@ -5,7 +5,7 @@
 //!   director.
 //! - The `sequence::*` script functions.
 //! - With `editor`: the `.sequence` file type, its timeline editor and the
-//!   hooks that undo previews before a save or Play.
+//!   hooks that undo previews before a save, an edit or Play.
 //!
 //! Design: `.agents/SEQUENCER_PLAN.md`.
 
@@ -49,6 +49,11 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
             origin: p.origin(),
             id: "sequencer.previews",
             before_save: |scene, _| sequencer_editor::level::restore_previews(scene),
+        });
+        p.add(ui_level_editor::extend::EditHook {
+            origin: p.origin(),
+            id: "sequencer.previews",
+            before_edit: sequencer_editor::level::restore_edited,
         });
         p.add(ui_level_editor::extend::PlayHook {
             origin: p.origin(),

@@ -34,7 +34,7 @@ use ui_gpu_canvas::GpuCanvas;
 
 use crate::layout::{self, Hit, Rows, View, HEAD_HEIGHT, NAV_HEIGHT};
 use crate::level::{self, Addable};
-use crate::model::Model;
+use crate::model::{self, Model, Nested};
 use crate::monitor::{Monitors, Wanted};
 
 /// A drag in progress. Edits restart from `before` on every move, so keys
@@ -70,6 +70,9 @@ enum Drag {
 pub struct SequencerEditor {
     /// Reading the file; dropped with the editor.
     _load: Task<()>,
+    /// Read the sub-sequence files again: they may have been saved since.
+    stale_nested: bool,
+    _reload: Option<Task<()>>,
     /// Advances the camera stills.
     _monitor_clock: Task<()>,
     model: Model,
@@ -130,9 +133,15 @@ impl SequencerEditor {
         let read = path.clone();
         let load = cx.in_task(
             task("Open sequence"),
-            move |_| engine_fs::virtual_fs::read_file(&read).unwrap_or_default(),
-            |editor: &mut Self, bytes, cx| {
-                editor.model.loaded(&bytes);
+            move |_| {
+                let bytes = engine_fs::virtual_fs::read_file(&read).unwrap_or_default();
+                let nested = Sequence::from_json(&bytes)
+                    .map(|sequence| model::read_nested(&sequence, sequencer_runtime::session::read))
+                    .unwrap_or_default();
+                (bytes, nested)
+            },
+            |editor: &mut Self, (bytes, nested): (Vec<u8>, Nested), cx| {
+                editor.model.loaded(&bytes, nested);
                 // Fit the view to the length just read.
                 editor.view = None;
                 cx.notify();
@@ -151,6 +160,8 @@ impl SequencerEditor {
         });
         Self {
             _load: load,
+            stale_nested: false,
+            _reload: None,
             _monitor_clock: clock,
             model: Model::opening(path),
             view: None,
@@ -170,6 +181,22 @@ impl SequencerEditor {
             last_frame: None,
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    /// Read the sub-sequence files again, off the UI thread.
+    fn reload_nested(&mut self, cx: &mut Context<Self>) {
+        if self.model.loading || self.model.sequence.subsequences.is_empty() {
+            return;
+        }
+        let sequence = self.model.sequence.clone();
+        self._reload = Some(cx.in_task(
+            task("Read sub-sequences"),
+            move |_| model::read_nested(&sequence, sequencer_runtime::session::read),
+            |editor: &mut Self, nested, cx| {
+                editor.model.set_nested(nested);
+                cx.notify();
+            },
+        ));
     }
 
     /// Write the sequence, off the UI thread.
@@ -283,7 +310,13 @@ impl SequencerEditor {
                 (b.id, camera)
             })
             .collect();
-        self.camera_bindings()
+        let mut cameras = self.camera_bindings();
+        cameras.extend(
+            self.model
+                .live_camera()
+                .filter(|live| !cameras.contains(live)),
+        );
+        cameras
             .into_iter()
             .filter_map(|binding| {
                 let object = self.model.object_of(binding)?;
@@ -340,7 +373,7 @@ impl SequencerEditor {
         let pose_at = |camera, t| {
             let object = model.object_of(camera)?;
             let scene = scene.read();
-            level::camera_pose_at(&scene.world, object, &model.sequence, camera, t)
+            level::camera_pose_at(&scene.world, object, model.shown(), camera, t)
         };
         let wanted = Wanted {
             cameras: &cameras,
@@ -953,6 +986,8 @@ impl Panel for SequencerEditor {
 
     fn set_active(&mut self, active: bool, _: &mut Window, _: &mut App) {
         self.monitors.set_visible(active);
+        // A sub-sequence may have been saved in another tab meanwhile.
+        self.stale_nested |= active;
     }
 
     fn dump(&self, _: &App) -> ui::dock::PanelState {
@@ -973,6 +1008,9 @@ impl Render for SequencerEditor {
         if self.model.playing && self.last_frame.is_none() {
             self.last_frame = Some(Instant::now());
             self.play_on_next_frame(window, cx);
+        }
+        if std::mem::take(&mut self.stale_nested) {
+            self.reload_nested(cx);
         }
         self.ui_drawn = (Instant::now(), self.program_camera());
         self.model.pose();

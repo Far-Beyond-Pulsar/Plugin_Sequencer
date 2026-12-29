@@ -401,7 +401,7 @@ impl SequencerEditor {
             .and_then(|scene| self.monitors.program(scene, window, refresh));
         let live = self.program_camera();
         let live_name = live
-            .and_then(|id| self.model.sequence.binding(id))
+            .and_then(|id| self.model.shown().binding(id))
             .map_or_else(String::new, |b| b.name.clone());
         let picture = match (surface, live) {
             (Some((surface, frames)), Some(_)) => {
