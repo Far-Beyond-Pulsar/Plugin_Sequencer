@@ -9,6 +9,8 @@ struct Fake {
     values: BTreeMap<PropertyRef, Value>,
     calls: Vec<String>,
     view: Option<String>,
+    /// Whether the object `gone` has turned up.
+    arrived: bool,
 }
 
 fn door() -> PropertyRef {
@@ -32,8 +34,11 @@ impl Fake {
 }
 
 impl Stage for Fake {
-    fn exists(&self, object: &str) -> bool {
-        object != "gone"
+    fn resolve(&self, object: &str) -> Option<String> {
+        match object {
+            "gone" => self.arrived.then(|| "door".into()),
+            object => Some(object.into()),
+        }
     }
     fn read(&self, property: &PropertyRef) -> Option<Value> {
         self.values.get(property).cloned()
@@ -68,7 +73,10 @@ fn sequence(name: &str, end: f64, edit: impl FnOnce(&mut Sequence)) -> Arc<Seque
     );
     let a = seq.set_key(track, 0, Value::Number(0.0)).unwrap();
     seq.set_key(track, 4 * S, Value::Number(end));
-    seq.set_interp(&[a], sequencer_format::Interp::Linear);
+    seq.set_interp(
+        &std::collections::BTreeSet::from([a]),
+        sequencer_format::Interp::Linear,
+    );
     let events = [(S, "creak", false), (3 * S, "open", true)]
         .map(|(t, method, required)| EventKey {
             id: seq.alloc_id(),
@@ -223,4 +231,66 @@ fn a_missing_binding_skips_its_tracks_and_a_role_can_be_filled() {
     d.play(seq, options, "test").unwrap();
     run(&mut d, &mut s, 0.0);
     assert_eq!(s.angle(), 0.0);
+}
+
+#[test]
+fn an_absent_actor_is_bound_when_it_turns_up() {
+    let (mut d, mut s) = (Director::default(), Fake::new());
+    play(
+        &mut d,
+        sequence("a", 80.0, |q| {
+            q.bindings[0].target = Target::Object("gone".into())
+        }),
+    );
+    run(&mut d, &mut s, 0.0);
+    run(&mut d, &mut s, 1.0);
+    assert_eq!(s.angle(), 5.0);
+    assert_eq!(d.take_notices().len(), 1, "warned once");
+    s.arrived = true;
+    run(&mut d, &mut s, 1.0);
+    assert_eq!(s.angle(), 40.0);
+}
+
+#[test]
+fn starting_markers_and_ending_are_signalled_once() {
+    let mut director = Director::default();
+    let mut stage = Fake::new();
+    let marked = sequence("marked", 1.0, |s| {
+        s.add_marker(0, "begin");
+        s.add_marker(2 * S, "middle");
+    });
+    let kinds = |director: &mut Director| {
+        director
+            .take_signals()
+            .into_iter()
+            .map(|s| s.kind)
+            .collect::<Vec<_>>()
+    };
+    let marker = |name: &str| SignalKind::Marker(name.into());
+    let id = play(&mut director, marked.clone());
+    director.advance(&mut stage, 0.0);
+    assert_eq!(kinds(&mut director), [SignalKind::Started, marker("begin")]);
+    director.advance(&mut stage, 1.0);
+    assert!(director.take_signals().is_empty());
+    director.advance(&mut stage, 10.0);
+    assert_eq!(
+        kinds(&mut director),
+        [marker("middle"), SignalKind::Ended(Outcome::Finished)]
+    );
+    assert_eq!(director.outcome(id), Some(Outcome::Finished));
+
+    // Stopped before it ever ran, and skipped past a marker.
+    let id = play(&mut director, marked.clone());
+    director.stop(id);
+    director.advance(&mut stage, 0.0);
+    assert_eq!(
+        kinds(&mut director),
+        [SignalKind::Started, SignalKind::Ended(Outcome::Stopped)]
+    );
+    let id = play(&mut director, marked);
+    director.advance(&mut stage, 0.0);
+    director.take_signals();
+    director.skip(id);
+    director.advance(&mut stage, 0.0);
+    assert_eq!(kinds(&mut director), [SignalKind::Ended(Outcome::Skipped)]);
 }

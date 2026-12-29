@@ -19,6 +19,7 @@ editor = ["dep:sequencer_editor", "dep:plugin_manager", "dep:ui_level_editor", "
 [dependencies]
 plugin_editor_api = { workspace = true, optional = true }
 pulsar_plugins = { workspace = true }
+pulsar_class = { workspace = true }
 plugin_manager = { workspace = true, optional = true }
 ui_level_editor = { workspace = true, optional = true }
 sequencer_format = { path = "format" }
@@ -28,6 +29,7 @@ sequencer_editor = { path = "editor", optional = true }
 engine_backend = { path = "../../../crates/core/engine_backend", default-features = false, features = ["render"] }
 pulsar_world_registry = { workspace = true }
 pulsar_script_vm = { workspace = true }
+pulsar_movie = { workspace = true }
 inventory = { workspace = true }
 
 [lints]

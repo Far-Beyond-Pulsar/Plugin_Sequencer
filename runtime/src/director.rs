@@ -11,9 +11,29 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::staging::Staging;
+
+use pulsar_timeline::EvalMode;
+
+mod flow;
+mod media;
+
+pub use media::ClipCall;
+
 use sequencer_format::{
     evaluate, seconds_to_ticks, Id, Sequence, Target, Tick, TrackData, Value, TICKS_PER_SECOND,
 };
+
+mod staging;
+
+mod ahead;
+mod saved;
+mod spawning;
+mod waiting;
+
+pub use ahead::Upcoming;
+pub use saved::{SavedDirector, SavedPlay, SavedProperty};
+pub use spawning::{spawned_id, SpawnState};
 
 pub type PlayId = u64;
 
@@ -28,12 +48,48 @@ pub struct PropertyRef {
 
 /// What the director drives. Objects are named by stable id.
 pub trait Stage {
-    fn exists(&self, object: &str) -> bool;
+    /// The stable id of the object `object` names, while there is one.
+    fn resolve(&self, object: &str) -> Option<String>;
     fn read(&self, property: &PropertyRef) -> Option<Value>;
     fn write(&mut self, property: &PropertyRef, value: &Value) -> Result<(), String>;
     fn call(&mut self, object: &str, component: &str, method: &str) -> Result<(), String>;
     /// The object the frame looks through, or `None` to give the view back.
     fn set_view(&mut self, object: Option<&str>);
+    /// Make the object `object` of a spawned binding, named `name`.
+    fn spawn(
+        &mut self,
+        _object: &str,
+        _name: &str,
+        _spawn: &sequencer_format::Spawnable,
+    ) -> SpawnState {
+        SpawnState::Failed("nothing can be spawned here".into())
+    }
+    /// Remove an object [`spawn`](Self::spawn) made.
+    fn despawn(&mut self, _object: &str) {}
+    /// How much of the view the object of [`set_view`](Self::set_view) has,
+    /// over gameplay's camera: below 1 while blending. `set_view` sets 1.
+    fn set_view_weight(&mut self, _weight: f32) {}
+    /// The fade, time dilation, input lock and hidden HUD to hold.
+    fn set_staging(&mut self, _staging: &Staging) {}
+    /// How much of the picture shown before `hold` started is mixed over the
+    /// view; 0 none. A new `hold` above 0 captures the picture shown before,
+    /// so it is set in the same step that switches the view.
+    fn set_dissolve(&mut self, _weight: f32, _hold: u64) {}
+    /// Start reading what the clips of `sequence` play.
+    fn preload(&mut self, _sequence: &Sequence) {}
+    /// Clips of one timeline driver under a playhead, every frame.
+    fn evaluate_clips(
+        &mut self,
+        _driver: &str,
+        _calls: &[ClipCall],
+        _mode: EvalMode,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// These clips are over.
+    fn release_clips(&mut self, _driver: &str, _keys: &[(PlayId, Id)]) {}
+    /// Show the line, or with `None` take it off screen.
+    fn subtitle(&mut self, _key: (PlayId, Id), _line: Option<&sequencer_format::SubtitleClip>) {}
 }
 
 /// What a play call changes from the asset.
@@ -43,6 +99,47 @@ pub struct PlayOptions {
     pub bindings: BTreeMap<String, String>,
     pub looping: Option<bool>,
     pub rate: Option<f64>,
+    /// The entity that played it, whose channel its events also go to.
+    pub owner: Option<u64>,
+    /// The file it was loaded from, named in its events; the sequence's name
+    /// when empty.
+    pub source: String,
+    /// A player's copy of a play on the server: it calls no event method,
+    /// which run with authority only ([`crate::net`]).
+    pub follows_server: bool,
+}
+
+/// A running play, as the server tells the players of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayState {
+    pub id: PlayId,
+    pub source: String,
+    /// The playhead.
+    pub time: Tick,
+    pub rate: f64,
+    pub paused: bool,
+    pub looping: bool,
+    pub owner: Option<u64>,
+    pub bindings: BTreeMap<String, String>,
+}
+
+/// Something the game is told: see [`crate::events`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signal {
+    pub play: PlayId,
+    pub sequence: String,
+    pub owner: Option<u64>,
+    pub kind: SignalKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignalKind {
+    Started,
+    /// The playhead passed the marker of this name.
+    Marker(String),
+    /// The playhead holds at the choice marker of this name.
+    Choice(String),
+    Ended(Outcome),
 }
 
 /// How a play ended.
@@ -88,17 +185,44 @@ struct Player {
     id: PlayId,
     sequence: Arc<Sequence>,
     options: PlayOptions,
-    /// Binding id to stable id; resolved on the first advance.
-    objects: Option<BTreeMap<Id, String>>,
+    /// Binding id to stable id. A binding whose object is absent is looked
+    /// for again each advance.
+    objects: BTreeMap<Id, String>,
+    /// The absent bindings already warned about.
+    missing: BTreeSet<Id>,
     time: f64,
     /// Events at or before this tick have fired.
     fired: Tick,
     paused: bool,
     ending: Option<Ending>,
     holds: BTreeSet<PropertyRef>,
+    /// The objects this play spawned.
+    spawned: BTreeSet<String>,
+    /// Whether its start has been signalled.
+    started: bool,
+    /// Times it has looped: each pass dissolves anew.
+    loops: u64,
+    flow: flow::Flow,
+    media: media::Live,
+    /// Whether it took the view from gameplay; unknown until it takes it.
+    blends_in: Option<bool>,
 }
 
 impl Player {
+    fn signal(&self, kind: SignalKind) -> Signal {
+        let source = &self.options.source;
+        Signal {
+            play: self.id,
+            sequence: if source.is_empty() {
+                self.sequence.name.clone()
+            } else {
+                source.clone()
+            },
+            owner: self.options.owner,
+            kind,
+        }
+    }
+
     fn layered(&self) -> bool {
         self.sequence.settings.layered
     }
@@ -120,12 +244,21 @@ impl Player {
 #[derive(Default)]
 pub struct Director {
     players: Vec<Player>,
+    /// Plays asked for whose files are still being read.
+    waiting: waiting::Queue,
+    mode: EvalMode,
     /// What each driven property held before any sequence touched it.
     before: BTreeMap<PropertyRef, Value>,
     next: PlayId,
     view: Option<String>,
+    /// The view weight and the staging last given to the stage.
+    view_weight: Option<f32>,
+    staged: Staging,
+    /// The dissolve last given to the stage: weight and hold.
+    dissolve: (f32, u64),
     ended: BTreeMap<PlayId, Outcome>,
     notices: Vec<Notice>,
+    signals: Vec<Signal>,
 }
 
 impl Director {
@@ -167,12 +300,19 @@ impl Director {
             id: self.next,
             sequence,
             options,
-            objects: None,
+            objects: BTreeMap::new(),
+            missing: BTreeSet::new(),
             time: 0.0,
             fired: -1,
             paused: false,
             ending: None,
             holds: BTreeSet::new(),
+            spawned: BTreeSet::new(),
+            started: false,
+            loops: 0,
+            flow: Default::default(),
+            media: Default::default(),
+            blends_in: None,
         });
         Ok(self.next)
     }
@@ -185,12 +325,14 @@ impl Director {
         if let Some(p) = self.player(id) {
             p.ending = Some(Ending::Stop);
         }
+        self.stop_waiting(Some(id));
     }
 
     pub fn stop_all(&mut self) {
         for p in &mut self.players {
             p.ending = Some(Ending::Stop);
         }
+        self.stop_waiting(None);
     }
 
     /// Jump to the end, if the sequence allows it.
@@ -198,11 +340,17 @@ impl Director {
         if let Some(p) = self.player(id).filter(|p| p.sequence.settings.skippable) {
             p.ending = Some(Ending::Skip);
         }
+        if let Some(w) = self.waiting_mut(id) {
+            w.skip = true;
+        }
     }
 
     pub fn set_paused(&mut self, id: PlayId, paused: bool) {
         if let Some(p) = self.player(id) {
             p.paused = paused;
+        }
+        if let Some(w) = self.waiting_mut(id) {
+            w.paused = paused;
         }
     }
 
@@ -212,6 +360,55 @@ impl Director {
             let t = seconds_to_ticks(seconds).clamp(0, p.sequence.duration);
             p.time = t as f64;
             p.fired = t - 1;
+            Self::reset_flow(p);
+        }
+        if let Some(w) = self.waiting_mut(id) {
+            w.seek = Some(seconds);
+        }
+    }
+
+    /// The plays of files this machine decides about, not ending.
+    pub fn play_states(&self) -> Vec<PlayState> {
+        self.players
+            .iter()
+            .filter(|p| p.ending.is_none() && !p.options.follows_server)
+            .filter(|p| !p.options.source.is_empty())
+            .map(|p| PlayState {
+                id: p.id,
+                source: p.options.source.clone(),
+                time: p.time.round() as Tick,
+                rate: p.rate(),
+                // A choice holds the playhead as a pause does.
+                paused: p.paused || p.flow.waiting.is_some(),
+                looping: p.looping(),
+                owner: p.options.owner,
+                bindings: p.options.bindings.clone(),
+            })
+            .collect()
+    }
+
+    /// The length of a playing sequence, in seconds.
+    pub fn duration(&self, id: PlayId) -> Option<f64> {
+        let p = self.players.iter().find(|p| p.id == id)?;
+        Some(p.sequence.duration as f64 / TICKS_PER_SECOND as f64)
+    }
+
+    /// End a play as the server's ended, whether or not it may be skipped.
+    pub fn end_as(&mut self, id: PlayId, outcome: Outcome) {
+        // One that never loaded here has no end state to reach.
+        self.stop_waiting(Some(id));
+        if let Some(p) = self.player(id) {
+            match outcome {
+                Outcome::Skipped => p.ending = Some(Ending::Skip),
+                Outcome::Interrupted => p.ending = Some(Ending::Interrupt),
+                Outcome::Stopped => p.ending = Some(Ending::Stop),
+                // Its end state, then it finishes on its own.
+                Outcome::Finished => {
+                    p.time = p.sequence.duration as f64;
+                    p.options.looping = Some(false);
+                    p.paused = false;
+                }
+            }
         }
     }
 
@@ -219,6 +416,7 @@ impl Director {
         self.players
             .iter()
             .any(|p| p.id == id && p.ending.is_none())
+            || self.waiting.iter().any(|w| w.id == id)
     }
 
     /// The playhead of a playing sequence, in seconds.
@@ -233,11 +431,23 @@ impl Director {
     }
 
     pub fn is_idle(&self) -> bool {
-        self.players.is_empty()
+        self.players.is_empty() && self.waiting.is_empty()
     }
 
     pub fn take_notices(&mut self) -> Vec<Notice> {
         std::mem::take(&mut self.notices)
+    }
+
+    /// What has started, passed a marker or ended since the last call.
+    pub fn take_signals(&mut self) -> Vec<Signal> {
+        std::mem::take(&mut self.signals)
+    }
+
+    fn start_signals(&mut self) {
+        for player in self.players.iter_mut().filter(|p| !p.started) {
+            player.started = true;
+            self.signals.push(player.signal(SignalKind::Started));
+        }
     }
 
     /// One frame: end what is ending, move the playheads, fire events, write
@@ -249,6 +459,8 @@ impl Director {
         for id in self.ids(|p| p.ending.is_some()) {
             self.end(stage, id);
         }
+        // After the endings, so what replaced them is heard after them.
+        self.start_signals();
         // Layered in start order, then the exclusive one, so it wins.
         let mut order = self.ids(Player::layered);
         order.extend(self.ids(|p| !p.layered()));
@@ -260,15 +472,22 @@ impl Director {
             let player = &mut self.players[index];
             let duration = player.sequence.duration;
             let starting = player.fired < 0;
-            if !player.paused && !starting {
+            if !player.paused && !starting && player.flow.waiting.is_none() {
                 player.time += delta_seconds * player.rate() * TICKS_PER_SECOND as f64;
             }
-            if player.time >= duration as f64 {
+            if self.follow_markers(stage, index) {
+                let t = self.players[index].time.round() as Tick;
+                self.apply(stage, index, t);
+                continue;
+            }
+            let player = &mut self.players[index];
+            if player.time >= duration as f64 && player.flow.waiting.is_none() {
                 if player.looping() {
                     self.fire(stage, index, duration, false);
                     let player = &mut self.players[index];
                     player.time %= duration as f64;
                     player.fired = -1;
+                    player.loops += 1;
                 } else {
                     player.time = duration as f64;
                     finished.push(id);
@@ -279,13 +498,15 @@ impl Director {
             self.apply(stage, index, t);
         }
         self.choose_view(stage);
+        self.play_media(stage);
         for id in finished {
             self.release(stage, id, Outcome::Finished);
         }
-        if self.players.is_empty() {
+        if self.is_idle() {
             self.before.clear();
         }
         self.choose_view(stage);
+        self.stage_world(stage);
     }
 
     fn ids(&self, filter: impl Fn(&Player) -> bool) -> Vec<PlayId> {
@@ -297,32 +518,49 @@ impl Director {
     }
 
     fn bind(&mut self, stage: &mut dyn Stage) {
-        for player in self.players.iter_mut().filter(|p| p.objects.is_none()) {
-            let mut objects = BTreeMap::new();
+        for player in &mut self.players {
             for binding in &player.sequence.bindings {
+                if player.objects.contains_key(&binding.id) {
+                    continue;
+                }
                 let wanted = player
                     .options
                     .bindings
                     .get(&binding.name)
-                    .cloned()
-                    .or_else(|| match &binding.target {
-                        Target::Object(id) => Some(id.clone()),
-                        Target::Role { default } => default.clone(),
+                    .or(match &binding.target {
+                        Target::Object(id) => Some(id),
+                        Target::Role { default } => default.as_ref(),
+                        Target::Spawned(_) => None,
                     });
-                match wanted.filter(|id| stage.exists(id)) {
-                    Some(id) => {
-                        objects.insert(binding.id, id);
+                if let (None, Target::Spawned(spawn)) = (wanted, &binding.target) {
+                    if player.ending != Some(Ending::Stop) {
+                        spawning::bind(
+                            stage,
+                            (player.id, &player.sequence.name),
+                            (binding.id, &binding.name),
+                            spawn,
+                            &mut player.objects,
+                            &mut player.spawned,
+                            &mut player.missing,
+                            &mut self.notices,
+                        );
                     }
-                    None => self.notices.push(Notice {
+                    continue;
+                }
+                match wanted.and_then(|wanted| stage.resolve(wanted)) {
+                    Some(id) => {
+                        player.objects.insert(binding.id, id);
+                    }
+                    None if player.missing.insert(binding.id) => self.notices.push(Notice {
                         key: format!("binding:{}:{}", player.sequence.name, binding.name),
                         message: format!(
-                            "`{}`: no object for `{}`; its tracks are skipped",
+                            "`{}`: no object for `{}`; its tracks are skipped until there is one",
                             player.sequence.name, binding.name
                         ),
                     }),
+                    None => {}
                 }
             }
-            player.objects = Some(objects);
         }
     }
 
@@ -330,13 +568,29 @@ impl Director {
     /// the game depends on.
     fn fire(&mut self, stage: &mut dyn Stage, index: usize, to: Tick, required_only: bool) {
         let player = &mut self.players[index];
+        let authority = !player.options.follows_server;
         let from = player.fired;
         player.fired = from.max(to);
-        let Some(objects) = &player.objects else {
-            return;
-        };
+        // A skipped or interrupted rest passes no markers.
+        if !required_only {
+            let markers = player
+                .sequence
+                .markers
+                .iter()
+                .filter(|m| m.t > from && m.t <= to);
+            for marker in markers {
+                self.signals
+                    .push(player.signal(SignalKind::Marker(marker.name.clone())));
+            }
+        }
+        let objects = &player.objects;
         let mut due = Vec::new();
-        for track in player.sequence.tracks.iter().filter(|t| !t.muted) {
+        for track in player
+            .sequence
+            .tracks
+            .iter()
+            .filter(|t| !t.muted && authority)
+        {
             let (TrackData::Events(events), Some(object)) =
                 (&track.data, objects.get(&track.binding))
             else {
@@ -365,9 +619,7 @@ impl Director {
 
     fn apply(&mut self, stage: &mut dyn Stage, index: usize, t: Tick) {
         let player = &mut self.players[index];
-        let Some(objects) = &player.objects else {
-            return;
-        };
+        let objects = &player.objects;
         let live = |track: &&sequencer_format::Track| !track.muted && track.active_at(t);
         for track in player.sequence.tracks.iter().filter(live) {
             let TrackData::Property {
@@ -417,7 +669,7 @@ impl Director {
             Some(Ending::Stop) | None => Outcome::Stopped,
             Some(ending) => {
                 let duration = self.players[index].sequence.duration;
-                self.fire(stage, index, duration, true);
+                self.fire_default_path(stage, index);
                 self.apply(stage, index, duration);
                 match ending {
                     Ending::Skip => Outcome::Skipped,
@@ -434,16 +686,28 @@ impl Director {
             return;
         };
         let player = self.players.remove(index);
+        Self::release_media(stage, &player);
+        if !player.started {
+            self.signals.push(player.signal(SignalKind::Started));
+        }
+        self.signals.push(player.signal(SignalKind::Ended(outcome)));
         for target in &player.holds {
             if self.players.iter().any(|p| p.holds.contains(target)) {
                 continue;
             }
             let original = self.before.remove(target);
+            // What it spawned goes; there is nothing to put back on it.
+            if player.spawned.contains(&target.object) {
+                continue;
+            }
             if let (true, Some(original)) = (player.sequence.settings.restore_at_end, original) {
                 if let Err(error) = stage.write(target, &original) {
                     tracing::warn!("sequencer: restoring {target:?} failed: {error}");
                 }
             }
+        }
+        for object in &player.spawned {
+            stage.despawn(object);
         }
         self.ended.insert(id, outcome);
         // Only recent outcomes are asked about.
@@ -456,19 +720,43 @@ impl Director {
         let shot = |p: &Player| {
             let t = p.time.round() as Tick;
             let camera = p.sequence.shot_at(t)?.camera;
-            p.objects.as_ref()?.get(&camera).cloned()
+            let dissolve = p.sequence.dissolve_at(t).map(|(shot, weight)| {
+                // One value per play, pass and shot.
+                (
+                    weight,
+                    p.id << 48 | (p.loops & 0xffff) << 32 | u64::from(shot.id),
+                )
+            });
+            Some((p.objects.get(&camera)?.clone(), dissolve))
         };
         let exclusive = self.players.iter().filter(|p| !p.layered()).find_map(shot);
-        let view = exclusive.or_else(|| {
+        let on_air = exclusive.or_else(|| {
             self.players
                 .iter()
                 .rev()
                 .filter(|p| p.layered())
                 .find_map(shot)
         });
+        let (view, dissolve) = match on_air {
+            Some((view, dissolve)) => (Some(view), dissolve.unwrap_or_default()),
+            None => (None, (0.0, 0)),
+        };
+        if dissolve != self.dissolve {
+            stage.set_dissolve(dissolve.0, dissolve.1);
+            self.dissolve = dissolve;
+        }
+        let from_gameplay = self.view.is_none();
         if view != self.view {
             stage.set_view(view.as_deref());
             self.view = view;
+            self.view_weight = None;
+        }
+        if self.view.is_some() {
+            let weight = self.view_weight(from_gameplay);
+            if self.view_weight.unwrap_or(1.0) != weight {
+                stage.set_view_weight(weight);
+                self.view_weight = Some(weight);
+            }
         }
     }
 }

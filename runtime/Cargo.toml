@@ -21,14 +21,27 @@ pulsar_reflection = { workspace = true }
 pulsar_scenedb = { workspace = true }
 pulsar_scenedb_derive = { workspace = true }
 pulsar_scene_model = { workspace = true }
+# What the server tells the players of its plays.
+pulsar_class = { workspace = true }
 pulsar_world_registry = { workspace = true }
 pulsar_script_vm = { workspace = true }
+# Sequence files and spawned classes are read on threads of their own.
+editor_task_queue = { workspace = true }
+# Where a camera will be, for streaming to read ahead.
+glam = { workspace = true }
 # Sequence files are read through the virtual file system (packaged games
 # too), relative to the open project.
 engine_fs = { workspace = true }
 engine_state = { workspace = true }
 # Interruptions and missing bindings show in the Problems panel.
 pulsar_findings = { workspace = true }
+# The game events a sequence raises.
+pulsar_events = { workspace = true }
+# Clips are played by whichever plugin registered a driver for them.
+pulsar_timeline = { workspace = true }
+# The movie driver (`--render-movie`).
+pulsar_movie = { workspace = true }
+inventory = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tracing = { workspace = true }

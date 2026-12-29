@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::*;
 
 const S: Tick = TICKS_PER_SECOND;
@@ -16,10 +18,14 @@ fn with_track() -> (Sequence, Id) {
     (seq, track)
 }
 
+fn ids(id: Id) -> BTreeSet<Id> {
+    BTreeSet::from([id])
+}
+
 fn keys(seq: &Sequence, track: Id) -> &[Key] {
     match &seq.track(track).unwrap().data {
         TrackData::Property { keys, .. } => keys,
-        TrackData::Events(_) => panic!("not a property track"),
+        _ => panic!("not a property track"),
     }
 }
 
@@ -33,7 +39,7 @@ fn interpolation_shapes_hit_their_keys_and_differ_between() {
         (Interp::Ease, 1.5625),
         (Interp::Step, 0.0),
     ] {
-        seq.set_interp(&[a], interp);
+        seq.set_interp(&ids(a), interp);
         let k = keys(&seq, track);
         assert_eq!(evaluate(k, S), Some(Value::Number(quarter)), "{interp:?}");
         assert_eq!(evaluate(k, -S), Some(Value::Number(0.0)));
@@ -48,9 +54,9 @@ fn vectors_blend_per_channel_and_text_holds() {
     let k = seq
         .set_key(track, 2 * S, Value::Vector(vec![2.0, 2.0, 0.0]))
         .unwrap();
-    seq.set_interp(&[k], Interp::Linear);
+    seq.set_interp(&ids(k), Interp::Linear);
     let first = keys(&seq, track)[0].id;
-    seq.set_interp(&[first], Interp::Linear);
+    seq.set_interp(&ids(first), Interp::Linear);
     assert_eq!(
         evaluate(keys(&seq, track), S),
         Some(Value::Vector(vec![1.0, 2.0, 2.0]))
@@ -69,7 +75,7 @@ fn moving_a_key_onto_another_replaces_it() {
     let (mut seq, track) = with_track();
     let a = seq.set_key(track, 0, Value::Number(1.0)).unwrap();
     seq.set_key(track, S, Value::Number(2.0));
-    seq.move_keys(&[a], S);
+    seq.move_keys(&ids(a), S);
     assert_eq!(keys(&seq, track).len(), 1);
     assert_eq!(keys(&seq, track)[0].value, Value::Number(1.0));
 }
@@ -127,7 +133,7 @@ fn offsetting_a_key_changes_one_channel_and_leaves_text_alone() {
     let a = seq
         .set_key(track, 0, Value::Vector(vec![1.0, 2.0, 3.0]))
         .unwrap();
-    seq.offset_keys(&[a], 1, 10.0);
+    seq.offset_keys(&ids(a), 1, 10.0);
     assert_eq!(
         keys(&seq, track)[0].value,
         Value::Vector(vec![1.0, 12.0, 3.0])
@@ -143,11 +149,9 @@ fn sub_sequences_flatten_at_their_offset_and_cycles_end() {
     let (mut parent, _) = with_track();
     let cam = parent.add_binding("Main", Target::Object("main".into()));
     parent.punch_camera(0, cam);
-    parent.subsequences.push(SubSequence {
-        id: 100,
-        path: "child".into(),
-        start: 2 * S,
-    });
+    parent
+        .subsequences
+        .push(SubSequence::new(100, "child", 2 * S));
     let mut load = |path: &str| {
         let (mut child, track) = with_track();
         child.duration = 3 * S;
@@ -155,11 +159,7 @@ fn sub_sequences_flatten_at_their_offset_and_cycles_end() {
         let close = child.add_binding("Close", Target::Object("close".into()));
         child.punch_camera(0, close);
         if path == "loop" {
-            child.subsequences.push(SubSequence {
-                id: 101,
-                path: "loop".into(),
-                start: 0,
-            });
+            child.subsequences.push(SubSequence::new(101, "loop", 0));
         }
         Ok(child)
     };
@@ -200,4 +200,218 @@ fn the_level_changes_freely_until_there_is_content() {
     assert_eq!(Sequence::from_json(json.as_bytes()).unwrap(), seq);
     seq.bindings.clear();
     assert!(seq.set_level("maps/a.level"));
+}
+
+#[test]
+fn punching_a_camera_leaves_splits_elsewhere() {
+    let mut seq = Sequence::new("cuts");
+    let a = seq.add_binding("A", Target::Object("a".into()));
+    let b = seq.add_binding("B", Target::Object("b".into()));
+    seq.punch_camera(0, a);
+    seq.split_shot(2 * S);
+    seq.punch_camera(6 * S, b);
+    let cuts = |seq: &Sequence| -> Vec<(Tick, Id)> {
+        seq.shots.iter().map(|s| (s.start, s.camera)).collect()
+    };
+    assert_eq!(cuts(&seq), [(0, a), (2 * S, a), (6 * S, b)]);
+    // Retargeting a cut to its neighbour's camera joins just those two.
+    seq.punch_camera(6 * S, a);
+    assert_eq!(cuts(&seq), [(0, a), (2 * S, a)]);
+    // A new cut absorbs a following shot of the same camera.
+    seq.punch_camera(6 * S, b);
+    seq.punch_camera(4 * S, b);
+    assert_eq!(cuts(&seq), [(0, a), (2 * S, a), (4 * S, b)]);
+}
+
+#[test]
+fn keying_a_missing_track_or_an_existing_key_allocates_nothing() {
+    let (mut seq, track) = with_track();
+    seq.set_key(track, 0, Value::Number(1.0));
+    let before = seq.clone();
+    seq.set_key(track, 0, Value::Number(1.0));
+    assert!(seq.set_key(9999, 0, Value::Number(1.0)).is_none());
+    assert_eq!(seq, before);
+}
+
+#[derive(Default)]
+struct Level(BTreeMap<&'static str, Value>);
+
+impl Values<&'static str> for Level {
+    fn read(&self, key: &&'static str) -> Option<Value> {
+        self.0.get(key).cloned()
+    }
+    fn write(&mut self, key: &&'static str, value: &Value) -> Result<(), String> {
+        self.0.insert(key, value.clone());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_preview_gives_back_its_own_poses_and_keeps_what_others_wrote() {
+    let number = Value::Number;
+    let mut level = Level::default();
+    level.0.insert("moved", number(0.0));
+    level.0.insert("left", number(0.0));
+    let pose = || BTreeMap::from([("moved", number(7.0)), ("left", number(7.0))]);
+    let mut posed = Posed::default();
+    posed.pose(pose(), &mut level);
+    level.0.insert("moved", number(3.0));
+    posed.give_back(|_| true, &mut level);
+    assert_eq!(level.0["moved"], number(3.0), "the user's move");
+    assert_eq!(level.0["left"], number(0.0), "the pose");
+
+    // Posed again over an edit made while held, the edit is what comes back.
+    posed.pose(pose(), &mut level);
+    level.0.insert("moved", number(4.0));
+    posed.pose(pose(), &mut level);
+    assert_eq!(level.0["moved"], number(7.0));
+    posed.give_back(|key| *key == "moved", &mut level);
+    assert_eq!(level.0["moved"], number(4.0));
+    assert!(posed.holds(|key| *key == "left"));
+}
+
+#[test]
+fn a_sub_sequence_that_ended_holds_what_it_wrote_last() {
+    let mut parent = Sequence::new("parent");
+    parent
+        .subsequences
+        .push(SubSequence::new(100, "child", 2 * S));
+    let (flat, problems) = parent.flatten(&mut |_| {
+        let (mut child, track) = with_track();
+        child.duration = 2 * S;
+        child.set_key(track, 0, Value::Number(1.0));
+        child.set_key(track, 2 * S, Value::Number(5.0));
+        Ok(child)
+    });
+    assert!(problems.is_empty());
+    let at = |t| flat.values_at(t).pop().map(|v| v.value);
+    assert_eq!(at(S), None);
+    assert_eq!(at(2 * S), Some(Value::Number(1.0)));
+    assert_eq!(at(9 * S), Some(Value::Number(5.0)));
+    assert!(parent.tracks.is_empty(), "the asset is as it was");
+}
+
+#[test]
+fn a_version_1_file_reads_unchanged_and_is_saved_as_the_current_version() {
+    let old = br#"{"version":1,"name":"Old","fps":30,"duration":96000,
+        "bindings":[{"id":1,"name":"Door","target":{"Object":"door"}}],
+        "tracks":[{"id":2,"binding":1,"data":{"Property":{"component":"Transform",
+            "property":"rotation","keys":[{"id":3,"t":48000,"value":{"Number":4.0}}]}}}],
+        "markers":[{"id":4,"t":0,"name":"m"}]}"#;
+    let read = Sequence::from_json(old).unwrap();
+    assert_eq!(read.version, VERSION);
+    assert_eq!(
+        (read.name.as_str(), read.fps, read.duration),
+        ("Old", 30, 2 * S)
+    );
+    assert_eq!(read.bindings.len(), 1);
+    assert_eq!(keys(&read, 2)[0].value, Value::Number(4.0));
+    assert_eq!(read.markers[0].name, "m");
+    let saved = read.to_json().unwrap();
+    assert!(saved.contains("\"version\": 2"));
+    assert_eq!(Sequence::from_json(saved.as_bytes()).unwrap(), read);
+}
+
+#[test]
+fn a_newer_or_unversioned_file_is_refused() {
+    // Whatever shape a newer version has, the version is what is reported.
+    let newer = Sequence::from_json(br#"{"version":99,"tracks":7}"#).unwrap_err();
+    assert!(newer.contains("newer"), "{newer}");
+    assert!(Sequence::from_json(br#"{"name":"x"}"#).is_err());
+    assert!(Sequence::from_json(br#"{"version":0}"#).is_err());
+    assert!(Sequence::from_json(b"[]").is_err());
+}
+
+#[test]
+fn removing_a_binding_takes_its_tracks_and_cuts_unless_a_track_is_locked() {
+    let (mut seq, track) = with_track();
+    let door = seq.bindings[0].id;
+    let camera = seq.add_binding("A", Target::Object("a".into()));
+    seq.punch_camera(0, camera);
+    seq.punch_camera(5 * S, door);
+    seq.tracks[0].locked = true;
+    seq.remove_bindings(&ids(door));
+    assert!(seq.binding(door).is_some() && seq.track(track).is_some());
+    seq.remove_tracks(&ids(track));
+    assert!(seq.track(track).is_some(), "a locked track stays");
+    seq.tracks[0].locked = false;
+    seq.remove_bindings(&ids(camera));
+    let cuts: Vec<_> = seq.shots.iter().map(|s| (s.start, s.camera)).collect();
+    assert_eq!(cuts, [(0, door)]);
+    seq.remove_bindings(&ids(door));
+    assert!(seq.tracks.is_empty() && seq.shots.is_empty());
+}
+
+#[test]
+fn flattening_honours_offset_length_and_rate() {
+    let mut child = Sequence::new("child");
+    child.duration = 8 * S;
+    let a = child.add_binding("Door", Target::Object("door".into()));
+    let b = child.add_binding("Lamp", Target::Object("lamp".into()));
+    let track = child.add_track(
+        a,
+        TrackData::Property {
+            component: "Transform".into(),
+            property: "position".into(),
+            keys: Vec::new(),
+        },
+    );
+    for second in [0, 4, 8] {
+        child.set_key(track, second * S, Value::Number(second as f64));
+    }
+    for second in [1, 3, 7] {
+        child.add_marker(second * S, second.to_string());
+    }
+    child.punch_camera(0, a);
+    child.punch_camera(4 * S, b);
+
+    let mut parent = Sequence::new("parent");
+    let id = parent.add_subsequence("child", 2 * S);
+    // Seconds 2 to 6 of the file, twice as fast: two seconds here.
+    let sub = &mut parent.subsequences[0];
+    (sub.offset, sub.rate, sub.length) = (2 * S, 2.0, Some(2 * S));
+    assert_eq!(sub.id, id);
+    let (flat, problems) = parent.flatten(&mut |_| Ok(child.clone()));
+    assert!(problems.is_empty());
+    let nested = &flat.tracks[0];
+    assert_eq!(nested.window, Some((2 * S, 4 * S)));
+    // Times 2 s and 6 s of the file show at the edges.
+    let at = |t| match &nested.data {
+        TrackData::Property { keys, .. } => evaluate(keys, t).unwrap(),
+        _ => panic!("a property track"),
+    };
+    let file = |t| match &child.tracks[0].data {
+        TrackData::Property { keys, .. } => evaluate(keys, t).unwrap(),
+        _ => panic!("a property track"),
+    };
+    assert_eq!(at(2 * S), file(2 * S));
+    assert_eq!(at(3 * S), file(4 * S));
+    assert_eq!(at(4 * S), file(6 * S));
+    let markers: Vec<_> = flat
+        .markers
+        .iter()
+        .map(|m| (m.t, m.name.as_str()))
+        .collect();
+    assert_eq!(markers, [(2 * S + S / 2, "3")]);
+    let door = flat.bindings.iter().find(|b| b.name == "Door").unwrap().id;
+    let lamp = flat.bindings.iter().find(|b| b.name == "Lamp").unwrap().id;
+    let cuts: Vec<_> = flat.shots.iter().map(|s| (s.start, s.camera)).collect();
+    assert_eq!(cuts, [(2 * S, door), (3 * S, lamp)]);
+}
+
+#[test]
+fn roles_keep_unique_names_and_take_a_default() {
+    let mut sequence = Sequence::new("roles");
+    let hero = sequence.add_role("Role");
+    let other = sequence.add_role("Role");
+    assert_eq!(sequence.binding(other).unwrap().name, "Role 2");
+    sequence.rename_binding(hero, "  Hero ");
+    sequence.rename_binding(other, "Hero");
+    sequence.rename_binding(other, "  ");
+    assert_eq!(sequence.binding(other).unwrap().name, "Hero 2");
+    let target = Target::Role {
+        default: Some("knight".into()),
+    };
+    sequence.set_target(hero, target.clone());
+    assert_eq!(sequence.binding(hero).unwrap().target, target);
 }

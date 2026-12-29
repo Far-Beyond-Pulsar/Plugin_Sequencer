@@ -6,13 +6,12 @@ use gpui::*;
 use sequencer_format::{Id, Interp, Sequence, TrackData};
 use ui::button::{Button, ButtonVariants as _};
 use ui::popup_menu::PopupMenuExt as _;
+use ui::PixelsExt as _;
 use ui::{h_flex, v_flex, ActiveTheme, Disableable as _, IconName, Selectable as _, Sizable as _};
 
-use super::{binding_color, SequencerEditor, SECOND};
+use super::{binding_color, dock, SequencerEditor, SECOND};
 use crate::level;
 
-const MONITOR_HEIGHT: f32 = 250.0;
-const PROGRAM_HEIGHT: f32 = 200.0;
 const TILE_WIDTH: f32 = 148.0;
 
 type Flag = (&'static str, bool, fn(&mut Sequence));
@@ -44,7 +43,7 @@ fn divider(cx: &App) -> Div {
 }
 
 impl SequencerEditor {
-    fn command(
+    pub(super) fn command(
         &self,
         button: Button,
         tooltip: &'static str,
@@ -128,6 +127,37 @@ impl SequencerEditor {
         )
     }
 
+    /// Which panels to show.
+    fn view_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        Button::new("seq-view")
+            .icon(IconName::MediaVideo)
+            .label("View")
+            .tooltip("Show a closed panel, or put the layout back")
+            .ghost()
+            .small()
+            .dropdown_caret(true)
+            .popup_menu(move |mut menu, _, _| {
+                for kind in dock::Kind::ALL {
+                    let entity = entity.clone();
+                    menu =
+                        menu.menu_handler(format!("Show {}", kind.title()), move |window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.show_panel(kind, window, cx);
+                                cx.notify();
+                            });
+                        });
+                }
+                let entity = entity.clone();
+                menu.menu_handler("Reset layout", move |_, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.reset_layout(cx);
+                        cx.notify();
+                    });
+                })
+            })
+    }
+
     pub(super) fn toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let icon = |id: &'static str, icon: IconName| Button::new(id).icon(icon);
@@ -173,7 +203,7 @@ impl SequencerEditor {
                         });
                     });
                 }
-                menu
+                super::world::staging_items(menu, &entity, &settings)
             });
         let play = if self.model.playing {
             IconName::Pause
@@ -323,7 +353,10 @@ impl SequencerEditor {
                     icon("seq-undo", IconName::Undo),
                     "Undo (Ctrl+Z)",
                     cx,
-                    |t, _| t.model.undo(),
+                    |t, _| {
+                        t.end_drag();
+                        t.model.undo()
+                    },
                 )
                 .disabled(!self.model.can_undo()),
             )
@@ -332,7 +365,10 @@ impl SequencerEditor {
                     icon("seq-redo", IconName::Redo),
                     "Redo (Ctrl+Y)",
                     cx,
-                    |t, _| t.model.redo(),
+                    |t, _| {
+                        t.end_drag();
+                        t.model.redo()
+                    },
                 )
                 .disabled(!self.model.can_redo()),
             )
@@ -356,17 +392,8 @@ impl SequencerEditor {
                 .selected(self.model.looking),
             )
             .child(playback)
-            .child(
-                self.command(
-                    Button::new("seq-monitors")
-                        .icon(IconName::MediaVideo)
-                        .label("Monitors"),
-                    "Show the program monitor and camera bank",
-                    cx,
-                    |t, _| t.toggle_monitors(),
-                )
-                .selected(self.show_monitors),
-            )
+            .child(self.record_buttons(cx))
+            .child(self.view_menu(cx))
             .child(
                 Button::new("seq-object")
                     .icon(IconName::Plus)
@@ -380,6 +407,19 @@ impl SequencerEditor {
                         cx.notify();
                     })),
             )
+            .child(
+                Button::new("seq-sub")
+                    .icon(IconName::Plus)
+                    .label("Sub-sequence")
+                    .tooltip("Play another sequence file from the playhead")
+                    .ghost()
+                    .small()
+                    .dropdown_caret(true)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_sub_picker(window, cx);
+                        cx.notify();
+                    })),
+            )
             .child(self.command(
                 icon("seq-save", IconName::FloppyDisk),
                 "Save (Ctrl+S)",
@@ -388,7 +428,7 @@ impl SequencerEditor {
             ))
     }
 
-    pub(super) fn monitor_area(
+    pub(super) fn program_monitor(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -401,7 +441,7 @@ impl SequencerEditor {
             .and_then(|scene| self.monitors.program(scene, window, refresh));
         let live = self.program_camera();
         let live_name = live
-            .and_then(|id| self.model.sequence.binding(id))
+            .and_then(|id| self.model.shown().binding(id))
             .map_or_else(String::new, |b| b.name.clone());
         let picture = match (surface, live) {
             (Some((surface, frames)), Some(_)) => {
@@ -427,33 +467,62 @@ impl SequencerEditor {
                 .into_any_element(),
         };
         let timecode = self.model.sequence.timecode(self.model.time);
-        let program = v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .border_r_1()
-            .border_color(theme.border)
-            .child(heading("Program", live_name, cx))
+        // The largest 16:9 picture that fits the panel.
+        let room = self.program_room.get();
+        let width = room.width.as_f32().min(room.height.as_f32() * 16.0 / 9.0);
+        let measured = self.program_room.clone();
+        let entity = cx.entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                if measured.replace(bounds.size) != bounds.size {
+                    entity.update(cx, |_, cx| cx.notify());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        v_flex()
+            .size_full()
+            .child(heading("On air", live_name, cx))
             .child(
-                div().flex_1().flex().items_center().justify_center().child(
-                    div()
-                        .relative()
-                        .h(px(PROGRAM_HEIGHT))
-                        .w(px(PROGRAM_HEIGHT * 16.0 / 9.0))
-                        .bg(black())
-                        .child(picture)
-                        .child(
-                            div()
-                                .absolute()
-                                .right(px(8.))
-                                .bottom(px(4.))
-                                .text_xs()
-                                .text_color(white())
-                                .child(timecode),
-                        ),
-                ),
-            );
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .child(measure)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_shrink_0()
+                            .w(px(width))
+                            .h(px(width * 9.0 / 16.0))
+                            .bg(black())
+                            .child(picture)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(px(8.))
+                                    .bottom(px(4.))
+                                    .text_xs()
+                                    .text_color(white())
+                                    .child(timecode),
+                            ),
+                    ),
+            )
+    }
 
+    pub(super) fn camera_bank(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let live = self.program_camera();
         // The camera on air shows the monitor's own surface, so it moves
         // with it and costs no drawing.
         let refresh = super::refresh_millihertz(window, cx);
@@ -462,6 +531,10 @@ impl SequencerEditor {
             .scene()
             .as_ref()
             .and_then(|scene| self.monitors.program(scene, window, refresh));
+        // The program panel may be closed: the tile needs the frames too.
+        if let Some((_, frames)) = &on_monitor {
+            self.present_frames(frames.clone(), window, cx);
+        }
         let cameras = self.camera_bindings();
         let mut tiles = h_flex().flex_wrap().gap_2().p_2().content_start();
         for (index, camera) in cameras.iter().copied().enumerate() {
@@ -523,12 +596,8 @@ impl SequencerEditor {
                     ),
             );
         }
-        let bank = v_flex()
-            .w(px(2.0 * TILE_WIDTH + 30.0))
-            .flex_shrink_0()
-            .h_full()
-            .border_r_1()
-            .border_color(theme.border)
+        v_flex()
+            .size_full()
             .child(heading("Cameras", "click or press 1-9 to cut".into(), cx))
             .child(
                 div()
@@ -543,24 +612,14 @@ impl SequencerEditor {
                             .text_color(theme.muted_foreground)
                             .child("No cameras in the sequence yet")
                     }),
-            );
-
-        h_flex()
-            .w_full()
-            .h(px(MONITOR_HEIGHT))
-            .flex_shrink_0()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(program)
-            .child(bank)
-            .child(self.details(cx))
+            )
     }
 
     /// What is selected, and what can be done with it.
-    fn details(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn details(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let sequence = &self.model.sequence;
-        let selected = self.model.selected.clone();
+        let selected = self.model.selection.clone();
         let muted = theme.muted_foreground;
         let mut body = v_flex()
             .id("seq-details-body")
@@ -570,12 +629,56 @@ impl SequencerEditor {
             .p_2()
             .gap_1()
             .text_xs();
+        let delete = |label: &'static str| Button::new("seq-delete").label(label);
+        // The one cut selected, with nothing else.
+        let only_shot = (selected.sections.len() == 1
+            && selected.keys.is_empty()
+            && selected.tracks.is_empty()
+            && selected.bindings.is_empty()
+            && selected.folders.is_empty())
+        .then(|| {
+            sequence
+                .shots
+                .iter()
+                .position(|s| selected.sections.contains(&s.id))
+        })
+        .flatten();
 
-        if let Some(index) = self
-            .model
-            .selected_shot
-            .filter(|i| *i < sequence.shots.len())
-        {
+        let only_sub = (selected.sections.len() == 1
+            && selected.keys.is_empty()
+            && selected.tracks.is_empty()
+            && selected.bindings.is_empty()
+            && selected.folders.is_empty())
+        .then(|| selected.sections.first().copied())
+        .flatten()
+        .filter(|id| sequence.subsequence(*id).is_some());
+
+        let only_binding = (selected.bindings.len() == 1
+            && selected.keys.is_empty()
+            && selected.tracks.is_empty()
+            && selected.sections.is_empty()
+            && selected.folders.is_empty())
+        .then(|| selected.bindings.first().copied())
+        .flatten()
+        .filter(|id| sequence.binding(*id).is_some());
+
+        // One clip, subtitle or marker, with nothing else.
+        let only_item = (selected.sections.len() == 1
+            && selected.keys.is_empty()
+            && selected.tracks.is_empty()
+            && selected.bindings.is_empty()
+            && selected.folders.is_empty())
+        .then(|| selected.sections.first().copied())
+        .flatten()
+        .filter(|id| sequence.is_span(*id) || sequence.marker(*id).is_some());
+
+        if let Some(id) = only_item {
+            body = body.children(self.span_details(id, cx).unwrap_or_default());
+        } else if let Some(id) = only_binding {
+            body = self.binding_details(body, id, cx);
+        } else if let Some(id) = only_sub {
+            body = self.sub_details(body, id, cx);
+        } else if let Some(index) = only_shot {
             let shot = sequence.shots[index].clone();
             let start = sequence.timecode(shot.start);
             let frames = (sequence.shot_end(index) - shot.start) / sequence.ticks_per_frame();
@@ -596,83 +699,78 @@ impl SequencerEditor {
                         .xsmall()
                         .selected(camera == shot.camera)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.model.edit(|s| {
-                                if let Some(shot) = s.shots.get_mut(index) {
-                                    shot.camera = camera;
-                                }
-                            });
+                            this.set_shot_camera(index, camera);
                             cx.notify();
                         })),
                 );
             }
-            body = body.child(self.command(
-                Button::new("seq-delete-shot").label("Delete cut"),
-                "Delete",
-                cx,
-                |t, _| t.delete_selection(),
-            ));
+            body = body.child(self.command(delete("Delete cut"), "Delete", cx, |t, _| {
+                t.delete_selection()
+            }));
         } else if !selected.is_empty() {
+            let count = |n: usize, one: &str| {
+                (n > 0).then(|| format!("{n} {one}{}", if n == 1 { "" } else { "s" }))
+            };
             let is_event = sequence.tracks.iter().any(|t| {
-                matches!(&t.data, TrackData::Events(e) if e.iter().any(|e| selected.contains(&e.id)))
+                matches!(&t.data, TrackData::Events(e)
+                    if e.iter().any(|e| selected.keys.contains(&e.id)))
             });
-            let one = (selected.len() == 1).then(|| key_summary(sequence, selected[0]));
-            match one.flatten() {
+            let one = selected
+                .keys
+                .first()
+                .filter(|_| selected.keys.len() == 1)
+                .and_then(|key| key_summary(sequence, *key));
+            match one {
                 Some((path, value)) => {
                     body = body.child(div().text_color(muted).child(path)).child(value);
                 }
-                None => body = body.child(format!("{} keys selected", selected.len())),
+                None => body = body.children(count(selected.keys.len(), "key")),
             }
-            let mut shapes = h_flex().gap_1();
-            for (id, label, interp) in [
-                ("seq-auto", "Auto", Interp::Auto),
-                ("seq-ease", "Ease", Interp::Ease),
-                ("seq-linear", "Linear", Interp::Linear),
-                ("seq-step", "Step", Interp::Step),
-            ] {
-                shapes = shapes.child(self.command(
-                    Button::new(id).label(label),
-                    "Shape after the key",
-                    cx,
-                    move |t, _| {
-                        let selected = t.model.selected.clone();
-                        t.model.edit(|s| s.set_interp(&selected, interp));
-                    },
-                ));
+            body = body
+                .children(count(selected.sections.len(), "cut"))
+                .children(count(selected.tracks.len(), "track"))
+                .children(count(selected.bindings.len(), "object"))
+                .children(count(selected.folders.len(), "folder"));
+            if !selected.keys.is_empty() {
+                let mut shapes = h_flex().gap_1();
+                for (id, label, interp) in [
+                    ("seq-auto", "Auto", Interp::Auto),
+                    ("seq-ease", "Ease", Interp::Ease),
+                    ("seq-linear", "Linear", Interp::Linear),
+                    ("seq-step", "Constant", Interp::Step),
+                    ("seq-user", "User", Interp::User),
+                    ("seq-break", "Break", Interp::Break),
+                ] {
+                    shapes = shapes.child(self.command(
+                        Button::new(id).label(label),
+                        "Shape after the key",
+                        cx,
+                        move |t, _| t.set_interp(interp),
+                    ));
+                }
+                body = body.child(shapes);
             }
-            body = body.child(shapes);
             if is_event {
                 body = body.child(self.command(
                     Button::new("seq-required").label("Required"),
                     "Fire even when the sequence is skipped or interrupted",
                     cx,
-                    |t, _| {
-                        let selected = t.model.selected.clone();
-                        t.model.edit(|s| {
-                            for track in &mut s.tracks {
-                                if let TrackData::Events(events) = &mut track.data {
-                                    for e in events.iter_mut().filter(|e| selected.contains(&e.id))
-                                    {
-                                        e.required ^= true;
-                                    }
-                                }
-                            }
-                        });
-                    },
+                    |t, _| t.toggle_required(),
                 ));
             }
-            body = body.child(self.command(
-                Button::new("seq-delete").label("Delete"),
-                "Delete",
-                cx,
-                |t, _| t.delete_selection(),
-            ));
+            body = body
+                .child(self.command(delete("Delete"), "Delete", cx, |t, _| t.delete_selection()));
         } else {
             body = body.text_color(muted).children(
                 [
-                    "Select a key or a cut.",
+                    "Select keys, cuts, tracks or objects.",
                     "Space  play",
                     "1-9  cut to camera",
                     "↑ ↓  previous / next cut",
+                    "Ctrl+C X V  copy, cut, paste",
+                    "Drag a bar beside keys to retime",
+                    "Ctrl+G  new folder    F2  rename",
+                    "Ctrl+D  duplicate, Alt-drag copies",
                     "S  split cut    M  marker",
                     "C  curves    N  snap    F  fit",
                     "Wheel zooms, Ctrl+wheel pans,",
@@ -682,12 +780,7 @@ impl SequencerEditor {
             );
         }
 
-        v_flex()
-            .w(px(270.))
-            .flex_shrink_0()
-            .h_full()
-            .child(heading("Details", String::new(), cx))
-            .child(body)
+        v_flex().size_full().child(body)
     }
 
     pub(super) fn status_bar(&self, cx: &App) -> impl IntoElement {
@@ -713,7 +806,7 @@ impl SequencerEditor {
                     .text_color(theme.foreground)
                     .child(self.model.status.clone()),
             )
-            .child(format!("{} keys selected", self.model.selected.len()))
+            .child(format!("{} keys selected", self.model.selection.keys.len()))
             .child(format!("{} shots", sequence.shots.len()))
             .child(format!("{} fps", sequence.fps))
     }
@@ -722,9 +815,16 @@ impl SequencerEditor {
 /// Where the key `id` is, and what it holds.
 fn key_summary(sequence: &Sequence, id: Id) -> Option<(String, String)> {
     sequence.tracks.iter().find_map(|track| {
-        let object = sequence
-            .binding(track.binding)
-            .map_or("?", |b| b.name.as_str());
+        let object = sequence.binding(track.binding).map_or_else(
+            || {
+                if track.binding == sequencer_format::WORLD_BINDING {
+                    sequencer_format::WORLD
+                } else {
+                    "?"
+                }
+            },
+            |b| b.name.as_str(),
+        );
         match &track.data {
             TrackData::Property {
                 component,
@@ -746,6 +846,7 @@ fn key_summary(sequence: &Sequence, id: Id) -> Option<(String, String)> {
                     ),
                 )
             }),
+            TrackData::Clips { .. } | TrackData::Subtitles(_) => None,
         }
     })
 }

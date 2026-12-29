@@ -16,6 +16,15 @@ plugin_manager = { workspace = true }
 engine_backend = { workspace = true }
 editor_task_queue = { workspace = true }
 ui_common = { workspace = true }
+# The render queue: the job file, the process it starts and its progress.
+pulsar_movie = { workspace = true }
+pulsar_project = { workspace = true }
+pulsar_content = { workspace = true }
+ui_build = { workspace = true }
+# Path-traced renders name the tracer's debug view and its work a frame.
+helio-pass-reference = { workspace = true }
+# The `sequencer_*` MCP tools.
+pulsar_mcp = { workspace = true }
 ui_helio_viewport = { workspace = true }
 wgpu = { workspace = true }
 image = { workspace = true }
@@ -23,17 +32,27 @@ smallvec = { workspace = true }
 engine_fs = { workspace = true }
 engine_state = { workspace = true }
 ui_core = { workspace = true }
+ui_keybindings = { workspace = true }
+pulsar_install_layout = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 ui_gpu_canvas = { workspace = true }
 pulsar_reflection = { workspace = true }
 pulsar_scenedb = { workspace = true }
 pulsar_scene_model = { workspace = true }
 pulsar_world_registry = { workspace = true }
+# Clips are previewed and drawn through whichever driver a plugin registered.
+pulsar_timeline = { workspace = true }
 sequencer_format = { path = "../format" }
 sequencer_runtime = { path = "../runtime", features = ["editor"] }
 glam = { workspace = true }
 parking_lot = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+
+[dev-dependencies]
+# Headless UI tests: GPUI's test context.
+gpui-ce = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

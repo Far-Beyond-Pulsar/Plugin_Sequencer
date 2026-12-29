@@ -3,14 +3,23 @@
 
 use gpui::prelude::*;
 use gpui::*;
-use sequencer_format::Target;
+use sequencer_format::{Spawnable, Target};
 use ui::input::{InputEvent, InputState, TextInput};
 use ui::{h_flex, v_flex, ActiveTheme, IconName, Sizable as _};
 
 use super::SequencerEditor;
 use crate::level::{self, LevelObject};
+use crate::selection::Selection;
 
 const ROW: f32 = 26.0;
+
+/// The project's classes by name, which a sequence can spawn.
+pub(super) fn class_names() -> Vec<String> {
+    let registry = engine_backend::scene::classes::project_class_registry();
+    let mut names: Vec<String> = registry.entries().iter().map(|e| e.name.clone()).collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
+}
 
 /// The open dropdown.
 pub(super) struct ObjectMenu {
@@ -20,6 +29,8 @@ pub(super) struct ObjectMenu {
     objects: Vec<(LevelObject, bool)>,
     /// The level editor's selection then.
     selection: Option<LevelObject>,
+    /// The project's classes, as of when it opened.
+    classes: Vec<String>,
 }
 
 impl ObjectMenu {
@@ -70,6 +81,7 @@ impl SequencerEditor {
             _subscription: subscription,
             objects,
             selection,
+            classes: class_names(),
         });
     }
 
@@ -93,13 +105,46 @@ impl SequencerEditor {
             .any(|b| matches!(&b.target, Target::Object(bound) if bound == id))
     }
 
-    fn add_object(&mut self, object: LevelObject) {
+    pub(super) fn add_object(&mut self, object: LevelObject) {
         if self.is_bound(&object.id) {
             self.model.status = format!("{} is already in the sequence", object.name);
             return;
         }
         self.model.edit(|s| {
             s.add_binding(object.name, Target::Object(object.id));
+        });
+    }
+
+    /// A binding the sequence spawns an object of `class` for, selected. It
+    /// starts where the level's selected object is.
+    pub(super) fn add_spawned(&mut self, class: &str) {
+        let position = self.model.scene().and_then(|scene| {
+            let scene = scene.read();
+            let object = level::selected(&scene.world)?;
+            level::camera_pose(&scene.world, &object.id).map(|pose| pose.position)
+        });
+        let spawn = Spawnable {
+            position: position.unwrap_or_default(),
+            ..Spawnable::of_class(class)
+        };
+        let name = class.to_owned();
+        self.model.edit_selecting(|s| {
+            let id = s.add_spawned(&name, spawn);
+            Some(Selection {
+                bindings: [id].into(),
+                ..Selection::default()
+            })
+        });
+    }
+
+    /// An object track group no object is chosen for yet, selected.
+    pub(super) fn new_role(&mut self) {
+        self.model.edit_selecting(|s| {
+            let id = s.add_role("Role");
+            Some(Selection {
+                bindings: [id].into(),
+                ..Selection::default()
+            })
         });
     }
 
@@ -147,6 +192,13 @@ impl SequencerEditor {
         let search = menu.search.clone();
         let selection = menu.selection.clone();
         let matches = menu.matching(&search.read(cx).value());
+        let filter = search.read(cx).value().to_lowercase();
+        let classes: Vec<String> = menu
+            .classes
+            .iter()
+            .filter(|class| class.to_lowercase().contains(&filter))
+            .cloned()
+            .collect();
         let count = matches.len();
 
         let pick_selection = match selection {
@@ -219,8 +271,58 @@ impl SequencerEditor {
                 }))
                 .child(TextInput::new(&search).xsmall())
                 .child(pick_selection)
+                .child(
+                    h_flex()
+                        .id("seq-new-role")
+                        .h(px(ROW))
+                        .w_full()
+                        .px_2()
+                        .gap_2()
+                        .items_center()
+                        .flex_shrink_0()
+                        .rounded(px(4.))
+                        .text_xs()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme.secondary))
+                        .child(ui::Icon::new(IconName::Plus).xsmall())
+                        .child("New role (filled when it is played)")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.new_role();
+                            this.close_object_menu(window, cx);
+                        })),
+                )
                 .child(div().h(px(1.)).w_full().flex_shrink_0().bg(theme.border))
                 .child(list)
+                .when(!classes.is_empty(), |d| {
+                    d.child(div().h(px(1.)).w_full().flex_shrink_0().bg(theme.border))
+                        .child(
+                            v_flex()
+                                .id("seq-spawn-list")
+                                .max_h(px(4. * ROW))
+                                .flex_shrink_0()
+                                .overflow_y_scroll()
+                                .children(classes.into_iter().enumerate().map(|(i, class)| {
+                                    h_flex()
+                                        .id(("seq-spawn-item", i))
+                                        .h(px(ROW))
+                                        .w_full()
+                                        .px_2()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_shrink_0()
+                                        .rounded(px(4.))
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .hover(|d| d.bg(theme.secondary))
+                                        .child(ui::Icon::new(IconName::Plus).xsmall())
+                                        .child(format!("Spawn {class}"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.add_spawned(&class);
+                                            this.close_object_menu(window, cx);
+                                        }))
+                                })),
+                        )
+                })
                 .when(count == 0, |d| {
                     d.child(
                         div()
