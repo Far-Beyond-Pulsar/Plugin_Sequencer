@@ -26,7 +26,8 @@ sequencer_format = { path = "format" }
 sequencer_runtime = { path = "runtime" }
 sequencer_editor = { path = "editor", optional = true }
 # The engine seams the plugin registers into.
-engine_backend = { path = "../../../crates/core/engine_backend", default-features = false, features = ["render"] }
+# Without the renderer: a dedicated server plays sequences and draws nothing.
+engine_backend = { path = "../../../crates/core/engine_backend", default-features = false }
 pulsar_world_registry = { workspace = true }
 pulsar_script_vm = { workspace = true }
 pulsar_movie = { workspace = true }
