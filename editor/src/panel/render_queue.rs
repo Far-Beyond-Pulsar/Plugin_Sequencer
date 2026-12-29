@@ -393,7 +393,7 @@ impl SequencerEditor {
                     .child(
                         self.command(
                             Button::new("seq-render-start").label("Render").primary(),
-                            "Build the game and render the enabled entries",
+                            "Render the enabled entries",
                             cx,
                             |this, _| {
                                 if let Err(error) = this.start_render() {

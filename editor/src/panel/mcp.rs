@@ -1598,9 +1598,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Intro.sequence");
         engine_fs::virtual_fs::write_file(&path, b"{}").unwrap();
-        let editor = cx.update(|cx| {
-            cx.new(|cx| SequencerEditor::new(path.clone(), pulsar_plugins::origin!(), cx))
-        });
+        let editor =
+            cx.update(|cx| cx.new(|cx| SequencerEditor::new(path.clone(), "sequencer_editor", cx)));
         // The file is read on an editor task.
         for _ in 0..200 {
             cx.run_until_parked();

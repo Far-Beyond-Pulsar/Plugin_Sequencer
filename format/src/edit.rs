@@ -88,6 +88,8 @@ impl Sequence {
         let removed: BTreeSet<Id> = ids
             .iter()
             .copied()
+            // The world is no object: its tracks stay.
+            .filter(|id| *id != crate::WORLD_BINDING)
             .filter(|id| !tracks.iter().any(|t| t.binding == *id && t.locked))
             .collect();
         self.bindings.retain(|b| !removed.contains(&b.id));

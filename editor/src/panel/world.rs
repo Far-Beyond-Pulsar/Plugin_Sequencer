@@ -120,7 +120,7 @@ pub(super) fn staging_items(
     menu = item(
         menu,
         entity,
-        checked(settings.lock_input, &format!("Lock input (but `{skip}`)")),
+        checked(settings.lock_input, &format!("Lock input (but {skip})")),
         |s| s.settings.lock_input ^= true,
     );
     menu = item(
