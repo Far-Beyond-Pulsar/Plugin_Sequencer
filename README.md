@@ -29,3 +29,15 @@ object that is not there yet is bound when it appears.
 Scripts need not poll: `SequenceStarted`, `SequenceMarker` and `SequenceEnded`
 are events of `SequencePlayerComponent`.
 
+## MCP tools
+
+Everything above is also a `sequencer_*` MCP tool, acting on the open editor
+with the same undo history: `list`, `new`, `inspect`, `save`, `settings`,
+`object`, `track`, `key`, `cut`, `marker`, `folder`, `subsequence`, `select`,
+`clipboard`, `history`, `transport`, `view` and `screenshot`. Files are opened
+with the editor's `editor_open_file`.
+
+A new feature of the panel gets its tool in `editor/src/panel/mcp.rs`: a
+handler that calls the same method or `model.edit` operation as the button (or
+a new `action` of an existing tool), and its entry in `tools`, which the plugin
+root registers.

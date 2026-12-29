@@ -10,5 +10,6 @@ mod provider;
 mod selection;
 
 pub use model::Model;
+pub use panel::mcp::tools as mcp_tools;
 pub use panel::SequencerEditor;
 pub use provider::{SequencerProvider, PROVIDER_ID};

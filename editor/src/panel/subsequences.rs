@@ -27,7 +27,7 @@ pub(super) fn file_label(path: &str) -> &str {
     name.strip_suffix(".sequence").unwrap_or(name)
 }
 
-fn on_disk(path: &str) -> Result<PathBuf, String> {
+pub(super) fn on_disk(path: &str) -> Result<PathBuf, String> {
     let root = engine_state::get_project_path().ok_or("no project is open")?;
     Ok(PathBuf::from(root).join(path))
 }

@@ -90,8 +90,83 @@ struct Program {
 struct Job {
     camera: Id,
     picture: Picture,
+    settle: Settle,
+}
+
+/// The frames a still has had so far, towards [`SETTLE_FRAMES`].
+#[derive(Default)]
+struct Settle {
     frames: u32,
     waited: u32,
+}
+
+impl Settle {
+    /// The picture, once enough frames of the whole pipeline are behind it;
+    /// `Some(None)` when it is given up.
+    fn poll(
+        &mut self,
+        target: &OffscreenTarget,
+        engine: &Mutex<GpuRenderer>,
+        runtime: &RuntimeHandle,
+    ) -> Option<Option<Vec<u8>>> {
+        let pixels = target.take_image()?;
+        let ready = engine
+            .try_lock()
+            .is_ok_and(|mut engine| engine.pipeline_settled());
+        if ready {
+            self.frames += 1;
+        } else {
+            self.waited += 1;
+        }
+        if self.frames >= SETTLE_FRAMES {
+            Some(Some(pixels))
+        } else if self.waited < MOST_WAITED {
+            runtime.request_frames(1);
+            None
+        } else {
+            Some(None)
+        }
+    }
+}
+
+/// One picture from a camera, at a size of its own, on a renderer that lives
+/// only as long as this.
+pub struct Still {
+    engine: Arc<Mutex<GpuRenderer>>,
+    runtime: RuntimeHandle,
+    target: Arc<OffscreenTarget>,
+    settle: Settle,
+}
+
+impl Still {
+    pub fn new(
+        scene: &SharedScene,
+        pipeline: Option<String>,
+        pose: EditorCameraState,
+        (width, height): (u32, u32),
+    ) -> Option<Self> {
+        let target = Arc::new(OffscreenTarget::new(width, height)?);
+        let engine = engine(scene);
+        let mailbox = mailbox(&engine)?;
+        mailbox.set_render_pipeline(pipeline);
+        mailbox.queue_camera(pose);
+        let runtime = runtime("Sequencer still", 0, UpdateMode::OnDemand(0), &engine);
+        runtime.set_output(target.clone());
+        runtime.set_visible(true);
+        runtime.request_frames(1);
+        Some(Self {
+            engine,
+            runtime,
+            target,
+            settle: Settle::default(),
+        })
+    }
+
+    /// The picture as RGBA rows once it is drawn; `Some(None)` when the
+    /// pipeline never drew.
+    pub fn poll(&mut self) -> Option<Option<Vec<u8>>> {
+        self.settle.poll(&self.target, &self.engine, &self.runtime)
+    }
 }
 
 /// What one capture is for.
@@ -341,29 +416,12 @@ impl Monitors {
             return false;
         };
         if let Some(job) = &mut bank.job {
-            let Some(pixels) = bank.target.take_image() else {
+            let Some(done) = job.settle.poll(&bank.target, &bank.engine, &bank.runtime) else {
                 return false;
             };
-            let ready = bank
-                .engine
-                .try_lock()
-                .is_ok_and(|mut engine| engine.pipeline_settled());
-            if ready {
-                job.frames += 1;
-            } else {
-                job.waited += 1;
-            }
-            if job.frames < SETTLE_FRAMES {
-                if job.waited < MOST_WAITED {
-                    bank.runtime.request_frames(1);
-                } else {
-                    bank.job = None;
-                }
-                return false;
-            }
             let (camera, picture) = (job.camera, job.picture);
             bank.job = None;
-            let Some(image) = to_image(pixels) else {
+            let Some(image) = done.and_then(to_image) else {
                 return false;
             };
             match picture {
@@ -428,8 +486,7 @@ impl Monitors {
         bank.job = Some(Job {
             camera,
             picture,
-            frames: 0,
-            waited: 0,
+            settle: Settle::default(),
         });
         false
     }

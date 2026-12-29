@@ -45,6 +45,9 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
             id: sequencer_editor::PROVIDER_ID,
             create: sequencer_editor::SequencerProvider::create,
         });
+        for tool in sequencer_editor::mcp_tools(p.origin()) {
+            p.add(tool);
+        }
         p.add(ui_level_editor::extend::SaveHook {
             origin: p.origin(),
             id: "sequencer.previews",

@@ -10,6 +10,7 @@ mod commands;
 mod dock;
 mod document;
 mod keys;
+pub(crate) mod mcp;
 mod objects;
 mod playback;
 mod pointer;

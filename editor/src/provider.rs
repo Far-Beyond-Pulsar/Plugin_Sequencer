@@ -59,10 +59,11 @@ impl BuiltinEditorProvider for SequencerProvider {
         &self,
         file_path: PathBuf,
         _editor_context: &EditorContext,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Result<Arc<dyn PanelView>, PluginError> {
         let panel = cx.new(|cx| SequencerEditor::new(file_path, cx));
+        crate::panel::mcp::opened(&panel, window.window_handle(), cx);
         Ok(Arc::new(panel))
     }
 }

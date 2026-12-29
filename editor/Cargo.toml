@@ -16,6 +16,8 @@ plugin_manager = { workspace = true }
 engine_backend = { workspace = true }
 editor_task_queue = { workspace = true }
 ui_common = { workspace = true }
+# The `sequencer_*` MCP tools.
+pulsar_mcp = { workspace = true }
 ui_helio_viewport = { workspace = true }
 pulsar_plugins = { workspace = true }
 wgpu = { workspace = true }
@@ -38,6 +40,11 @@ glam = { workspace = true }
 parking_lot = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+
+[dev-dependencies]
+# Headless UI tests: GPUI's test context.
+gpui-ce = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
