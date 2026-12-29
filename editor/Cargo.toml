@@ -17,7 +17,6 @@ engine_backend = { workspace = true }
 editor_task_queue = { workspace = true }
 ui_common = { workspace = true }
 ui_helio_viewport = { workspace = true }
-pulsar_plugins = { workspace = true }
 wgpu = { workspace = true }
 image = { workspace = true }
 smallvec = { workspace = true }

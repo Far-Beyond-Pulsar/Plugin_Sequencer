@@ -13,12 +13,10 @@ use crate::panel::SequencerEditor;
 pub const PROVIDER_ID: &str = "com.pulsar.sequencer-editor";
 const EDITOR_ID: &str = "sequencer-editor";
 
-pub struct SequencerProvider;
-
-impl SequencerProvider {
-    pub fn create() -> Arc<dyn BuiltinEditorProvider> {
-        Arc::new(Self)
-    }
+/// Opens the plugin's files. The root crate registers it.
+pub struct SequencerProvider {
+    /// The package that registers it: it owns the monitors' renderers.
+    pub origin: &'static str,
 }
 
 impl BuiltinEditorProvider for SequencerProvider {
@@ -62,7 +60,8 @@ impl BuiltinEditorProvider for SequencerProvider {
         _window: &mut Window,
         cx: &mut App,
     ) -> Result<Arc<dyn PanelView>, PluginError> {
-        let panel = cx.new(|cx| SequencerEditor::new(file_path, cx));
+        let origin = self.origin;
+        let panel = cx.new(|cx| SequencerEditor::new(file_path, origin, cx));
         Ok(Arc::new(panel))
     }
 }
