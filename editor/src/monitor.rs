@@ -73,22 +73,6 @@ fn mailbox(engine: &Arc<Mutex<GpuRenderer>>) -> Option<HelioEditorMailbox> {
     engine.lock().ok()?.editor_mailbox()
 }
 
-// TEMPORARY A/B switch and counter for measuring dropped camera moves.
-fn locked_point(engine: &Arc<Mutex<GpuRenderer>>, camera: EditorCameraState) -> Option<bool> {
-    std::env::var_os("PULSAR_SEQ_LOCKED_CAMERA")?;
-    Some(match engine.try_lock() {
-        Ok(mut engine) => {
-            profiling::profile_scope!("sequencer::camera_applied");
-            engine.set_editor_camera_state(camera);
-            true
-        }
-        Err(_) => {
-            profiling::profile_scope!("sequencer::camera_dropped");
-            false
-        }
-    })
-}
-
 struct Program {
     scene: SharedScene,
     engine: Arc<Mutex<GpuRenderer>>,
@@ -114,7 +98,10 @@ struct Job {
 #[derive(Clone, Copy)]
 enum Picture {
     /// A filmstrip frame of the camera at this pose.
-    Film { bucket: i64, pose: EditorCameraState },
+    Film {
+        bucket: i64,
+        pose: EditorCameraState,
+    },
     /// A camera's thumbnail, with the camera where edits have it.
     Tile { rest: EditorCameraState },
 }
@@ -256,21 +243,16 @@ impl Monitors {
         if changed {
             // A new version at the same playhead step moves the camera; a cut
             // to somewhere else starts the temporal history over.
-            let applied = locked_point(&program.engine, camera).unwrap_or_else(|| {
-                if program.drawn.is_some_and(|(pose, _)| near(&pose, &camera)) {
-                    program.mailbox.move_camera(camera);
-                } else {
-                    program.mailbox.queue_camera(camera);
-                }
-                true
-            });
-            if applied {
-                program.drawn = Some((camera, version));
-                program.idle = 0;
-                program
-                    .runtime
-                    .set_mode(UpdateMode::OnDemand(PROGRAM_SETTLE));
+            if program.drawn.is_some_and(|(pose, _)| near(&pose, &camera)) {
+                program.mailbox.move_camera(camera);
+            } else {
+                program.mailbox.queue_camera(camera);
             }
+            program.drawn = Some((camera, version));
+            program.idle = 0;
+            program
+                .runtime
+                .set_mode(UpdateMode::OnDemand(PROGRAM_SETTLE));
         } else if program.idle >= IDLE_EVERY {
             program.idle = 0;
             program.runtime.set_mode(UpdateMode::OnDemand(1));

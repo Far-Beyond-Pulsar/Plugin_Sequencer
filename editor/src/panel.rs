@@ -295,7 +295,14 @@ impl SequencerEditor {
     fn tick_monitors(&mut self, cx: &mut Context<Self>) {
         // Playback aims the program monitor itself, each frame, and takes no
         // stills: the renderer's time goes to the monitor.
-        if !self.show_monitors || self.model.loading || self.model.playing {
+        if !self.show_monitors || self.model.loading {
+            return;
+        }
+        // Also while playing: a level opened then would otherwise leave the
+        // monitor without its pipeline until playback stops.
+        self.monitors
+            .set_pipeline(level::pipeline(self.model.sequence.level.as_deref()));
+        if self.model.playing {
             return;
         }
         let Some(scene) = self.model.scene() else {
@@ -304,8 +311,6 @@ impl SequencerEditor {
             return;
         };
         let poses = self.poses(&scene);
-        self.monitors
-            .set_pipeline(level::pipeline(self.model.sequence.level.as_deref()));
         let live = self
             .program_camera()
             .and_then(|live| poses.iter().copied().find(|(id, _)| *id == live));
@@ -391,7 +396,9 @@ impl SequencerEditor {
             0 => 1.0 / 60.0,
             mhz => 1000.0 / f64::from(mhz),
         };
-        let since = self.last_frame.map_or(display, |last| (now - last).as_secs_f64());
+        let since = self
+            .last_frame
+            .map_or(display, |last| (now - last).as_secs_f64());
         if since < display * 0.75 {
             self.play_on_next_frame(window, cx);
             return;

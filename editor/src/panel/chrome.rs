@@ -492,9 +492,7 @@ impl SequencerEditor {
                         (Some((surface, _)), _) if on_air => {
                             d.child(wgpu_surface(surface.clone()).mirror().size_full())
                         }
-                        (_, Some(image)) => {
-                            d.child(img(ImageSource::Render(image)).size_full())
-                        }
+                        (_, Some(image)) => d.child(img(ImageSource::Render(image)).size_full()),
                         _ => d,
                     })
                     .child(

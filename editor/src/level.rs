@@ -77,7 +77,12 @@ pub fn camera_pose(world: &World, object: &str) -> Option<EditorCameraState> {
 /// Every renderer of that level's cameras takes it: the sequencer has none
 /// of its own.
 pub fn pipeline(wanted: Option<&str>) -> Option<String> {
-    editor(wanted)?.read().scene.world_settings.render_pipeline.clone()
+    editor(wanted)?
+        .read()
+        .scene
+        .world_settings
+        .render_pipeline
+        .clone()
 }
 
 /// The pose the camera a binding names has at `t`, from the sequence's
@@ -506,7 +511,15 @@ mod tests {
             },
         );
         sequence.set_key(track, TICKS_PER_SECOND, Value::Vector(vec![7.0, 0.0, 0.0]));
-        let x = || scene.read().world.get::<Transform>(cube).unwrap().load().position[0];
+        let x = || {
+            scene
+                .read()
+                .world
+                .get::<Transform>(cube)
+                .unwrap()
+                .load()
+                .position[0]
+        };
 
         let preview = Preview::default();
         preview.apply(&scene, &sequence, 0);
