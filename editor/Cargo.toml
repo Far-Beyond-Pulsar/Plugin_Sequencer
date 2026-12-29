@@ -24,6 +24,7 @@ smallvec = { workspace = true }
 engine_fs = { workspace = true }
 engine_state = { workspace = true }
 ui_core = { workspace = true }
+ui_keybindings = { workspace = true }
 ui_gpu_canvas = { workspace = true }
 pulsar_reflection = { workspace = true }
 pulsar_scenedb = { workspace = true }

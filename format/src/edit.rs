@@ -1,6 +1,8 @@
 //! The edits the timeline makes. Each keeps the ordering invariants; undo is
 //! a clone of the sequence taken before the edit.
 
+use std::collections::BTreeSet;
+
 use crate::{Id, Interp, Key, Marker, Sequence, Shot, Target, Tick, Track, TrackData, Value};
 
 impl Sequence {
@@ -29,6 +31,25 @@ impl Sequence {
 
     pub fn remove_track(&mut self, id: Id) {
         self.tracks.retain(|t| t.id != id);
+    }
+
+    /// Remove the tracks in `ids`; locked ones stay.
+    pub fn remove_tracks(&mut self, ids: &BTreeSet<Id>) {
+        self.tracks.retain(|t| t.locked || !ids.contains(&t.id));
+    }
+
+    /// Remove the bindings in `ids` with their tracks and their camera cuts.
+    /// A binding with a locked track stays.
+    pub fn remove_bindings(&mut self, ids: &BTreeSet<Id>) {
+        let tracks = &self.tracks;
+        let removed: BTreeSet<Id> = ids
+            .iter()
+            .copied()
+            .filter(|id| !tracks.iter().any(|t| t.binding == *id && t.locked))
+            .collect();
+        self.bindings.retain(|b| !removed.contains(&b.id));
+        self.tracks.retain(|t| !removed.contains(&t.binding));
+        self.retain_shots(|s| !removed.contains(&s.camera));
     }
 
     /// Set the key of property track `track` at `t`, adding it if there is
@@ -70,7 +91,7 @@ impl Sequence {
 
     /// Move the keys and events in `ids` by `delta`, clamped to the sequence.
     /// A moved key replaces one it lands on.
-    pub fn move_keys(&mut self, ids: &[Id], delta: Tick) {
+    pub fn move_keys(&mut self, ids: &BTreeSet<Id>, delta: Tick) {
         let duration = self.duration;
         for track in self.tracks.iter_mut().filter(|t| !t.locked) {
             match &mut track.data {
@@ -102,7 +123,7 @@ impl Sequence {
     }
 
     /// Add `delta` to channel `channel` of the property keys in `ids`.
-    pub fn offset_keys(&mut self, ids: &[Id], channel: usize, delta: f64) {
+    pub fn offset_keys(&mut self, ids: &BTreeSet<Id>, channel: usize, delta: f64) {
         for track in self.tracks.iter_mut().filter(|t| !t.locked) {
             if let TrackData::Property { keys, .. } = &mut track.data {
                 for key in keys.iter_mut().filter(|k| ids.contains(&k.id)) {
@@ -112,7 +133,7 @@ impl Sequence {
         }
     }
 
-    pub fn delete_keys(&mut self, ids: &[Id]) {
+    pub fn delete_keys(&mut self, ids: &BTreeSet<Id>) {
         for track in self.tracks.iter_mut().filter(|t| !t.locked) {
             match &mut track.data {
                 TrackData::Property { keys, .. } => keys.retain(|k| !ids.contains(&k.id)),
@@ -121,7 +142,7 @@ impl Sequence {
         }
     }
 
-    pub fn set_interp(&mut self, ids: &[Id], interp: Interp) {
+    pub fn set_interp(&mut self, ids: &BTreeSet<Id>, interp: Interp) {
         for track in self.tracks.iter_mut().filter(|t| !t.locked) {
             if let TrackData::Property { keys, .. } = &mut track.data {
                 for key in keys.iter_mut().filter(|k| ids.contains(&k.id)) {
@@ -200,12 +221,13 @@ impl Sequence {
         }
     }
 
-    /// Remove a shot; its neighbour takes over the time.
-    pub fn delete_shot(&mut self, index: usize) {
-        if index >= self.shots.len() {
-            return;
-        }
-        self.shots.remove(index);
+    /// Remove the shots in `ids`; their neighbours take over the time.
+    pub fn delete_shots(&mut self, ids: &BTreeSet<Id>) {
+        self.retain_shots(|s| !ids.contains(&s.id));
+    }
+
+    fn retain_shots(&mut self, keep: impl FnMut(&Shot) -> bool) {
+        self.shots.retain(keep);
         if let Some(first) = self.shots.first_mut() {
             first.start = 0;
         }

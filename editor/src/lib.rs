@@ -7,6 +7,7 @@ mod model;
 mod monitor;
 mod panel;
 mod provider;
+mod selection;
 
 pub use model::Model;
 pub use panel::SequencerEditor;

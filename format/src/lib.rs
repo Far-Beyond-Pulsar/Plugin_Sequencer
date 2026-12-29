@@ -7,7 +7,7 @@
 
 mod edit;
 mod eval;
-mod history;
+mod migrate;
 mod nest;
 mod pose;
 mod value;
@@ -15,13 +15,12 @@ mod value;
 use serde::{Deserialize, Serialize};
 
 pub use eval::{evaluate, PropertyValue};
-pub use history::History;
 pub use nest::MAX_DEPTH;
 pub use pose::{Posed, Values};
 pub use value::Value;
 
 pub const EXTENSION: &str = "sequence";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Divisible by 24, 25, 30, 48, 50, 60, 100 and 120 frames a second.
 pub const TICKS_PER_SECOND: i64 = 48_000;
 
@@ -214,14 +213,11 @@ impl Sequence {
         }
     }
 
+    /// Read a file of this version or an older one.
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
-        let mut sequence: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        if sequence.version > VERSION {
-            return Err(format!(
-                "sequence version {} is newer than this engine reads ({VERSION})",
-                sequence.version
-            ));
-        }
+        let mut document = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        migrate::upgrade(&mut document)?;
+        let mut sequence: Self = serde_json::from_value(document).map_err(|e| e.to_string())?;
         sequence.normalize();
         Ok(sequence)
     }

@@ -12,8 +12,33 @@ use ui::{h_flex, v_flex, ActiveTheme, IconName, Selectable as _, Sizable as _};
 use super::{binding_color, Drag, SequencerEditor};
 use crate::layout::{self, Row, CUTS_HEIGHT, LABEL_WIDTH, NAV_HEIGHT, RULER_HEIGHT, STRIP_HEIGHT};
 use crate::level;
+use crate::selection::Kind;
 
 impl SequencerEditor {
+    /// A row's name, which selects what the row is of.
+    fn row_name(
+        &self,
+        id: impl Into<ElementId>,
+        kind: Kind,
+        target: Id,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .flex_1()
+            .min_w_0()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    let extend = event.modifiers.shift;
+                    this.model.select(|s| s.click(kind, &[target], extend));
+                    cx.notify();
+                }),
+            )
+    }
+
     fn search_box(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some((input, _)) = &self.search {
             return input.clone();
@@ -72,7 +97,7 @@ impl SequencerEditor {
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                             this.model.playing = false;
-                            this.model.checkpoint();
+                            this.model.begin();
                             this.drag = Some(Drag::Value {
                                 track,
                                 channel,
@@ -137,20 +162,35 @@ impl SequencerEditor {
                 }
                 menu.scrollable().max_h(px(360.))
             });
+        let selected = self.model.selection.bindings.contains(&binding);
+        let name = self
+            .row_name(
+                ("seq-object-name", binding as usize),
+                Kind::Binding,
+                binding,
+                cx,
+            )
+            .truncate()
+            .child(name);
+        let theme = cx.theme();
         Some(
-            row.bg(cx.theme().secondary)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(fold)
-                .child(div().w(px(8.)).h(px(8.)).rounded(px(2.)).bg(color))
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .when_some(number, |row, n| {
-                    row.child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{}", n + 1)),
-                    )
-                })
-                .child(add),
+            row.bg(if selected {
+                theme.info.opacity(0.3)
+            } else {
+                theme.secondary
+            })
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(fold)
+            .child(div().w(px(8.)).h(px(8.)).rounded(px(2.)).bg(color))
+            .child(name)
+            .when_some(number, |row, n| {
+                row.child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("{}", n + 1)),
+                )
+            })
+            .child(add),
         )
     }
 
@@ -232,12 +272,14 @@ impl SequencerEditor {
             cx.notify();
         }));
         let values = self.value_fields(track, cx);
+        let label = self.row_name(("seq-track-name", index), Kind::Track, track, cx);
+        let selected = self.model.selection.tracks.contains(&track);
         Some(
             row.pl(px(22.))
+                .when(selected, |d| d.bg(theme.info.opacity(0.3)))
                 .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
+                    label
+                        .flex()
                         .gap_1()
                         .overflow_hidden()
                         .when(muted, |d| d.text_color(theme.muted_foreground))

@@ -1,0 +1,254 @@
+//! The pointer on the lanes: picking, dragging, panning and zooming.
+
+use std::sync::Arc;
+
+use gpui::*;
+use sequencer_format::{Id, Sequence, Tick};
+use ui::PixelsExt as _;
+
+use super::{Drag, SequencerEditor};
+use crate::layout::{self, Hit, View, HEAD_HEIGHT, NAV_HEIGHT};
+use crate::selection::{key_ids, Kind, Selection};
+
+impl SequencerEditor {
+    // ── The timeline ────────────────────────────────────────────────────
+
+    pub(super) fn lane_width(&self) -> f32 {
+        self.bounds.get().size.width.as_f32()
+    }
+
+    pub(super) fn lane_height(&self) -> f32 {
+        self.bounds.get().size.height.as_f32()
+    }
+
+    pub(super) fn view(&mut self) -> View {
+        let width = self.lane_width();
+        let duration = self.model.sequence.duration;
+        match self.view {
+            Some(view) => view,
+            // Not fitted until the lanes have a size.
+            None if width > 1.0 => *self.view.insert(View::fit(duration, width)),
+            None => View::fit(duration, 800.0),
+        }
+    }
+
+    /// A pointer position in lane pixels.
+    pub(super) fn local(&self, position: Point<Pixels>) -> (f32, f32) {
+        let origin = self.bounds.get().origin;
+        (
+            (position.x - origin.x).as_f32(),
+            (position.y - origin.y).as_f32(),
+        )
+    }
+
+    /// Center the view on the time under `x` of the overview strip.
+    pub(super) fn pan_overview(&mut self, x: f32) {
+        let width = self.lane_width().max(1.0);
+        let mut view = self.view();
+        let t = f64::from(x / width) * self.model.sequence.duration as f64;
+        view.start = t - f64::from(width) * 0.5 / view.scale;
+        self.view = Some(view);
+    }
+
+    pub(super) fn mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        let (x, y) = self.local(event.position);
+        if y >= self.lane_height() - NAV_HEIGHT {
+            self.pan_overview(x);
+            self.drag = Some(Drag::Overview);
+            cx.notify();
+            return;
+        }
+        let view = self.view();
+        let t = view.tick(x);
+        let extend = event.modifiers.shift;
+        match layout::hit(&self.model.sequence, &self.rows, view, x, y, self.scroll) {
+            Hit::Ruler | Hit::CutLane => {
+                self.model.playing = false;
+                self.model.seek(t);
+                self.drag = Some(Drag::Scrub);
+            }
+            Hit::Cut(index) => {
+                self.model.begin();
+                self.drag = Some(Drag::Cut { index });
+            }
+            Hit::Shot(index) => {
+                if let Some(id) = self.model.sequence.shots.get(index).map(|s| s.id) {
+                    self.model.select(|s| s.click(Kind::Section, &[id], extend));
+                }
+                self.model.seek(t);
+                self.drag = Some(Drag::Scrub);
+            }
+            Hit::Key(id, channel) => self.grab_keys(&[id], channel, t, y, extend),
+            Hit::Keys(ids) => self.grab_keys(&ids, None, t, y, extend),
+            Hit::Row(_) | Hit::Empty => {
+                if !extend {
+                    self.model.select(|s| *s = Selection::default());
+                }
+                self.drag = Some(Drag::Box {
+                    from: (x, y),
+                    to: (x, y),
+                    held: self.model.selection.clone(),
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn grab_keys(
+        &mut self,
+        ids: &[Id],
+        channel: Option<usize>,
+        t: Tick,
+        y: f32,
+        extend: bool,
+    ) {
+        self.model.select(|s| s.pick(Kind::Key, ids, extend));
+        self.model.begin();
+        // The lane's scale as it is now; it must not move under the pointer
+        // as the values change.
+        let value = channel.and_then(|channel| {
+            let sequence = &self.model.sequence;
+            let track = sequence
+                .tracks
+                .iter()
+                .find(|track| key_ids(&track.data).any(|k| ids.contains(&k)))?;
+            let (low, high) = layout::value_range(sequence, track.id)?;
+            Some((channel, y, (high - low) / f64::from(layout::CURVE_HEIGHT)))
+        });
+        self.drag = Some(Drag::Keys {
+            grabbed: t,
+            before: self.model.sequence.clone(),
+            value,
+        });
+    }
+
+    pub(super) fn mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drag.is_none() {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.finish_drag(cx);
+            return;
+        }
+        let (x, y) = self.local(event.position);
+        let view = self.view();
+        let t = view.tick(x);
+        if matches!(self.drag, Some(Drag::Overview)) {
+            self.pan_overview(x);
+            cx.notify();
+            return;
+        }
+        let model = &mut self.model;
+        match &mut self.drag {
+            Some(Drag::Scrub) => model.seek(t),
+            Some(Drag::Cut { index }) => {
+                let t = if model.snap {
+                    model.sequence.snap(t)
+                } else {
+                    t
+                };
+                Arc::make_mut(&mut model.sequence).roll_cut(*index, t);
+                model.changed();
+            }
+            Some(Drag::Keys {
+                grabbed,
+                before,
+                value,
+            }) => {
+                let mut delta = t - *grabbed;
+                if model.snap {
+                    delta = before.snap(delta);
+                }
+                let mut moved = Sequence::clone(before);
+                let keys = &model.selection.keys;
+                moved.move_keys(keys, delta);
+                if let Some((channel, from, per_pixel)) = value {
+                    let dv = f64::from(*from - y) * *per_pixel;
+                    moved.offset_keys(keys, *channel, dv);
+                }
+                if moved != *model.sequence {
+                    model.sequence = Arc::new(moved);
+                    model.changed();
+                }
+            }
+            Some(Drag::Box { from, to, held }) => {
+                *to = (x, y);
+                let keys =
+                    layout::keys_in(&model.sequence, &self.rows, view, *from, *to, self.scroll);
+                model.select(|s| {
+                    s.clone_from(held);
+                    s.keys.extend(keys);
+                });
+            }
+            Some(Drag::Value {
+                track,
+                channel,
+                x: from_x,
+                from,
+                per_pixel,
+            }) => {
+                let pointer = event.position.x.as_f32();
+                let value = from.offset(*channel, f64::from(pointer - *from_x) * *per_pixel);
+                let (track, t) = (*track, model.time);
+                Arc::make_mut(&mut model.sequence).set_key(track, t, value);
+                model.changed();
+            }
+            Some(Drag::Overview) | None => {}
+        }
+        cx.notify();
+    }
+
+    /// End a drag; what it edited is one undo step.
+    pub(super) fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        self.end_drag();
+        cx.notify();
+    }
+
+    pub(super) fn end_drag(&mut self) {
+        self.drag = None;
+        self.model.commit();
+    }
+
+    pub(super) fn scroll_rows(&mut self, by: f32) {
+        let rows = layout::height(&layout::lanes(&self.model.sequence, &self.rows));
+        let visible = self.lane_height() - HEAD_HEIGHT - NAV_HEIGHT;
+        self.scroll = (self.scroll + by).clamp(0.0, (rows - visible).max(0.0));
+    }
+
+    pub(super) fn wheel(
+        &mut self,
+        event: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let delta = event.delta.pixel_delta(px(20.0));
+        let (dx, dy) = (delta.x.as_f32(), delta.y.as_f32());
+        let (x, _) = self.local(event.position);
+        let mut view = self.view();
+        if event.modifiers.shift && !event.modifiers.control {
+            // The track list scrolls with the rows.
+            self.scroll_rows(-(dx + dy));
+            cx.notify();
+            return;
+        }
+        if event.modifiers.control {
+            view.pan(-(dx + dy));
+        } else {
+            view.zoom(f64::from((dy * 0.005).exp()), x);
+        }
+        self.view = Some(view);
+        // Only the lanes change.
+        self.redraw_lanes(window, cx);
+    }
+}

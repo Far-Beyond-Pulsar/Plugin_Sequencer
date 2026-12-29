@@ -68,7 +68,10 @@ fn sequence(name: &str, end: f64, edit: impl FnOnce(&mut Sequence)) -> Arc<Seque
     );
     let a = seq.set_key(track, 0, Value::Number(0.0)).unwrap();
     seq.set_key(track, 4 * S, Value::Number(end));
-    seq.set_interp(&[a], sequencer_format::Interp::Linear);
+    seq.set_interp(
+        &std::collections::BTreeSet::from([a]),
+        sequencer_format::Interp::Linear,
+    );
     let events = [(S, "creak", false), (3 * S, "open", true)]
         .map(|(t, method, required)| EventKey {
             id: seq.alloc_id(),

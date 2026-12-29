@@ -2,12 +2,15 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use engine_backend::scene::SharedScene;
 
-use sequencer_format::{History, Id, Sequence, Target, Tick, TICKS_PER_SECOND};
+use plugin_editor_api::{History, UndoEntry};
+use sequencer_format::{Id, Sequence, Target, Tick, TrackData, TICKS_PER_SECOND};
 
 use crate::level::{self, Preview, ViewportLook};
+use crate::selection::Selection;
 
 /// The sub-sequence files of a sequence, by project path.
 pub type Nested = BTreeMap<String, Result<Sequence, String>>;
@@ -24,28 +27,55 @@ pub fn read_nested(sequence: &Sequence, read: impl Fn(&str) -> Result<Sequence, 
     found
 }
 
+/// How many edits can be undone.
+const UNDO_STEPS: usize = 200;
+
+/// One undoable edit: the sequence on the other side of it (before it while it
+/// can be undone, after it while it can be redone) and the selection on both.
+struct Step {
+    other: Arc<Sequence>,
+    before: Arc<Selection>,
+    after: Arc<Selection>,
+}
+
+impl UndoEntry for Step {
+    fn bytes(&self) -> usize {
+        self.other
+            .tracks
+            .iter()
+            .map(|track| match &track.data {
+                TrackData::Property { keys, .. } => std::mem::size_of_val(keys.as_slice()),
+                TrackData::Events(events) => std::mem::size_of_val(events.as_slice()),
+            })
+            .sum()
+    }
+}
+
 pub struct Model {
     pub path: PathBuf,
-    pub sequence: Sequence,
+    /// Shared with the views and the history: an edit copies it first
+    /// ([`Arc::make_mut`]).
+    pub sequence: Arc<Sequence>,
     pub time: Tick,
     pub playing: bool,
     /// The editor's own playback.
     pub looping: bool,
     pub speed: f64,
     pub snap: bool,
-    pub selected: Vec<Id>,
-    pub selected_shot: Option<usize>,
+    pub selection: Arc<Selection>,
     /// Posing the level as the playhead moves.
     pub previewing: bool,
     /// The last thing worth telling the user.
     pub status: String,
     pub dirty: bool,
-    history: History,
+    history: History<Step>,
+    /// The sequence and selection before the edit now being made.
+    pending: Option<(Arc<Sequence>, Arc<Selection>)>,
     /// The sub-sequence files, as last read.
     nested: Nested,
     /// The sequence with those copied in, when it has any: what play shows.
     /// Never saved.
-    flat: Option<Sequence>,
+    flat: Option<Arc<Sequence>>,
     revision: u64,
     posed: Option<(u64, Tick)>,
     preview: Preview,
@@ -61,7 +91,7 @@ pub struct Model {
 impl Model {
     /// A sequence still being read from `path`; [`Self::loaded`] fills it in.
     pub fn opening(path: PathBuf) -> Self {
-        let sequence = Sequence::new(name_of(&path));
+        let sequence = Arc::new(Sequence::new(name_of(&path)));
         Self {
             path,
             sequence,
@@ -70,14 +100,14 @@ impl Model {
             looping: true,
             speed: 1.0,
             snap: true,
-            selected: Vec::new(),
-            selected_shot: None,
+            selection: Arc::default(),
             previewing: true,
             loading: true,
             unreadable: false,
             status: "Opening…".into(),
             dirty: false,
-            history: History::default(),
+            history: History::with_capacity(UNDO_STEPS),
+            pending: None,
             nested: Nested::new(),
             flat: None,
             revision: 0,
@@ -97,7 +127,7 @@ impl Model {
         let blank = matches!(bytes.trim_ascii(), b"" | b"{}");
         if !blank {
             match Sequence::from_json(bytes) {
-                Ok(sequence) => self.sequence = sequence,
+                Ok(sequence) => self.sequence = Arc::new(sequence),
                 Err(error) => {
                     self.unreadable = true;
                     self.status = format!("Could not read this file: {error}");
@@ -131,23 +161,13 @@ impl Model {
         if !problems.is_empty() && !self.loading {
             self.status = format!("Sub-sequence {}", problems.join("; "));
         }
-        self.flat = Some(flat);
+        self.flat = Some(Arc::new(flat));
     }
 
     /// The sequence as it plays, sub-sequences included: what the preview
     /// shows. Edits and saves go to [`Self::sequence`].
     pub fn shown(&self) -> &Sequence {
-        self.flat.as_ref().unwrap_or(&self.sequence)
-    }
-
-    /// Remember the sequence before an edit.
-    pub fn checkpoint(&mut self) {
-        self.history.checkpoint(&self.sequence);
-    }
-
-    /// Forget a checkpoint whose edit changed nothing.
-    pub fn drop_unchanged_checkpoint(&mut self) {
-        self.history.drop_unchanged(&self.sequence);
+        self.flat.as_deref().unwrap_or(&self.sequence)
     }
 
     /// Note that the sequence changed.
@@ -162,31 +182,76 @@ impl Model {
         level::scene(self.sequence.level.as_deref())
     }
 
-    /// One undoable edit.
-    pub fn edit(&mut self, edit: impl FnOnce(&mut Sequence)) {
-        self.checkpoint();
-        edit(&mut self.sequence);
-        // The first content fixes the level it was made in.
-        if self.sequence.level.is_none() && !self.sequence.is_empty() {
-            self.sequence.level = level::open_path();
-        }
-        if !self.history.drop_unchanged(&self.sequence) {
-            self.changed();
-        }
+    /// Start an edit made over several steps (a drag); [`Self::commit`] ends
+    /// it as one undo step.
+    pub fn begin(&mut self) {
+        self.commit();
+        self.pending = Some((self.sequence.clone(), self.selection.clone()));
     }
 
+    /// End the edit [`Self::begin`] started. One that changed nothing leaves
+    /// the history, redo included, as it was.
+    pub fn commit(&mut self) {
+        let Some((before, selection)) = self.pending.take() else {
+            return;
+        };
+        if *before == *self.sequence {
+            self.sequence = before;
+            return;
+        }
+        self.history.push(Step {
+            other: before,
+            before: selection,
+            after: self.selection.clone(),
+        });
+    }
+
+    /// One undoable edit.
+    pub fn edit(&mut self, edit: impl FnOnce(&mut Sequence)) {
+        self.begin();
+        let sequence = Arc::make_mut(&mut self.sequence);
+        edit(sequence);
+        // The first content fixes the level it was made in.
+        if sequence.level.is_none() && !sequence.is_empty() {
+            sequence.level = level::open_path();
+        }
+        let changed = self
+            .pending
+            .as_ref()
+            .is_some_and(|(before, _)| **before != *self.sequence);
+        if changed {
+            Arc::make_mut(&mut self.selection).retain_existing(&self.sequence);
+            self.changed();
+        }
+        self.commit();
+    }
+
+    /// Change the selection.
+    pub fn select(&mut self, change: impl FnOnce(&mut Selection)) {
+        change(Arc::make_mut(&mut self.selection));
+    }
+
+    /// Step back, selection and all.
     pub fn undo(&mut self) {
-        if self.history.undo(&mut self.sequence) {
-            self.selected.clear();
-            self.selected_shot = None;
+        self.commit();
+        let undone = self.history.undo(|step| {
+            std::mem::swap(&mut step.other, &mut self.sequence);
+            self.selection = step.before.clone();
+            true
+        });
+        if undone.is_some() {
             self.changed();
         }
     }
 
     pub fn redo(&mut self) {
-        if self.history.redo(&mut self.sequence) {
-            self.selected.clear();
-            self.selected_shot = None;
+        self.commit();
+        let redone = self.history.redo(|step| {
+            std::mem::swap(&mut step.other, &mut self.sequence);
+            self.selection = step.after.clone();
+            true
+        });
+        if redone.is_some() {
             self.changed();
         }
     }
@@ -255,7 +320,7 @@ impl Model {
         if self.posed == Some(at) && !self.viewport.waiting() {
             return;
         }
-        let shown = self.flat.as_ref().unwrap_or(&self.sequence);
+        let shown = self.flat.as_deref().unwrap_or(&self.sequence);
         self.preview.apply(&scene, shown, self.time);
         self.posed = Some(at);
         if self.looking {
@@ -335,4 +400,92 @@ fn name_of(path: &std::path::Path) -> String {
         .and_then(|n| n.to_str())
         .unwrap_or("Sequence")
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use sequencer_format::Value;
+
+    use super::*;
+    use crate::selection::Kind;
+
+    /// A model with one track keyed once, and that key.
+    fn keyed() -> (Model, Id, Id) {
+        let mut model = Model::opening(PathBuf::from("a.sequence"));
+        model.loaded(b"{}", Nested::new());
+        let mut ids = (0, 0);
+        model.edit(|s| {
+            let binding = s.add_binding("Door", Target::Object("door".into()));
+            let track = s.add_track(
+                binding,
+                TrackData::Property {
+                    component: "Transform".into(),
+                    property: "rotation".into(),
+                    keys: Vec::new(),
+                },
+            );
+            ids = (track, s.set_key(track, 0, Value::Number(1.0)).unwrap());
+        });
+        (model, ids.0, ids.1)
+    }
+
+    #[test]
+    fn undo_restores_the_selection_and_redo_the_one_after_the_edit() {
+        let (mut model, _, key) = keyed();
+        model.select(|s| s.pick(Kind::Key, &[key], false));
+        let selected = model.selection.clone();
+        let keys = selected.keys.clone();
+        model.edit(|s| s.delete_keys(&keys));
+        assert!(model.selection.is_empty(), "what is gone is not selected");
+        model.select(|s| s.pick(Kind::Track, &[99], false));
+        model.undo();
+        assert_eq!(model.selection, selected);
+        model.redo();
+        assert!(model.selection.is_empty());
+    }
+
+    #[test]
+    fn an_edit_that_changes_nothing_keeps_redo() {
+        let (mut model, track, _) = keyed();
+        let keyed = model.sequence.clone();
+        model.undo();
+        assert!(model.sequence.tracks.is_empty());
+        // A click on a key: an edit begun, then nothing.
+        model.begin();
+        model.commit();
+        model.edit(|s| s.remove_track(track));
+        model.redo();
+        assert_eq!(model.sequence, keyed);
+        model.undo();
+        model.edit(|s| {
+            s.add_marker(0, "m");
+        });
+        assert!(!model.can_redo());
+    }
+
+    #[test]
+    fn a_drag_is_one_step_and_copies_the_sequence_once() {
+        let (mut model, _, key) = keyed();
+        model.begin();
+        let before = model.sequence.clone();
+        let keys = BTreeSet::from([key]);
+        for _ in 0..3 {
+            Arc::make_mut(&mut model.sequence).move_keys(&keys, 100);
+            model.changed();
+        }
+        model.commit();
+        model.undo();
+        assert!(Arc::ptr_eq(&model.sequence, &before));
+    }
+
+    #[test]
+    fn a_snapshot_is_not_changed_by_a_later_edit() {
+        let (mut model, track, _) = keyed();
+        let drawn = model.sequence.clone();
+        assert!(Arc::ptr_eq(&drawn, &model.sequence));
+        model.edit(|s| s.remove_track(track));
+        assert_eq!((drawn.tracks.len(), model.sequence.tracks.len()), (1, 0));
+    }
 }

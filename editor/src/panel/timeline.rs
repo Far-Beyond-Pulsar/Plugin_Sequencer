@@ -3,20 +3,22 @@
 //! surface of their own ([`ui_gpu_canvas`]), so panning and zooming redraw
 //! only that and nothing of the window is laid out or painted again.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::*;
-use sequencer_format::{evaluate, Id, Interp, Key, Sequence, Tick, TrackData};
+use sequencer_format::{evaluate, Id, Interp, Key, Marker, Sequence, Tick, TrackData};
 use ui::ActiveTheme;
 use ui::PixelsExt as _;
 use ui_gpu_canvas::DrawList;
 
 use super::{binding_color, Drag, SequencerEditor};
 use crate::layout::{
-    self, Lane, Row, View, CUTS_HEIGHT, HEAD_HEIGHT, NAV_HEIGHT, ROW_HEIGHT, RULER_HEIGHT,
-    STRIP_HEIGHT,
+    self, Lane, Row, View, CUTS_HEIGHT, HEAD_HEIGHT, KEY_REACH, NAV_HEIGHT, ROW_HEIGHT,
+    RULER_HEIGHT, STRIP_HEIGHT,
 };
+use crate::selection::Selection;
 
 const STILL_WIDTH: f32 = (STRIP_HEIGHT - 6.0) * 16.0 / 9.0;
 
@@ -120,14 +122,18 @@ fn paint_curves(
     }
 }
 
-/// Everything a draw of the lanes reads.
+/// How far to the right of its time a marker's name may reach.
+const MARKER_REACH: f32 = 240.0;
+
+/// Everything a draw of the lanes reads: shared snapshots, so taking it
+/// copies no part of the sequence.
 pub(super) struct Scene {
     colors: Colors,
-    sequence: Sequence,
+    sequence: Arc<Sequence>,
     view: View,
     lanes: Vec<Lane>,
-    selected: Vec<Id>,
-    selected_shot: Option<usize>,
+    selected: Arc<Selection>,
+    ranges: Arc<HashMap<Id, (f64, f64)>>,
     time: Tick,
     scroll: f32,
     ticks: Vec<Tick>,
@@ -146,6 +152,14 @@ struct Colors {
     danger: Hsla,
     info: Hsla,
     warning: Hsla,
+}
+
+impl Scene {
+    /// The markers a lane `width` wide shows.
+    fn shown_markers(&self, width: f32) -> &[Marker] {
+        let span = self.view.span(-MARKER_REACH, width + KEY_REACH);
+        layout::within(&self.sequence.markers, |m| m.t, span)
+    }
 }
 
 fn paint_strip(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32, f32)) {
@@ -211,7 +225,7 @@ fn paint_cuts(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32,
     for (index, shot) in s.sequence.shots.iter().enumerate() {
         let (left, right) = (s.view.x(shot.start), s.view.x(s.sequence.shot_end(index)));
         let color = binding_color(&s.sequence, shot.camera);
-        let selected = s.selected_shot == Some(index);
+        let selected = s.selected.sections.contains(&shot.id);
         if selected {
             rounded(
                 list,
@@ -237,10 +251,19 @@ fn paint_cuts(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32,
     rect(list, ox, top + CUTS_HEIGHT - 1.0, w, 1.0, c.border);
 }
 
-fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32, f32)) {
+fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w, h): (f32, f32, f32, f32)) {
     let origin = oy + HEAD_HEIGHT - s.scroll;
     let view = s.view;
-    for &lane in &s.lanes {
+    // Only the lanes and keys in view are drawn.
+    let shown = (-KEY_REACH, w + KEY_REACH);
+    let span = view.span(shown.0, shown.1);
+    let bottom = s.scroll + h;
+    let visible = s
+        .lanes
+        .iter()
+        .skip_while(|lane| lane.top + lane.height < s.scroll)
+        .take_while(|lane| lane.top <= bottom);
+    for &lane in visible {
         let top = origin + lane.top;
         let y = top + lane.height * 0.5;
         if matches!(lane.row, Row::Object(_)) {
@@ -265,15 +288,15 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32,
             // The object's keys at a glance, over the span they cover.
             Row::Object(binding) => {
                 let color = binding_color(&s.sequence, binding);
-                let points = layout::points(&s.sequence, view, lane);
-                let span = points.iter().fold(None, |span: Option<(f32, f32)>, p| {
-                    Some(span.map_or((p.2, p.2), |(a, b)| (a.min(p.2), b.max(p.2))))
-                });
-                if let Some((a, b)) = span {
+                if s.selected.bindings.contains(&binding) {
+                    rect(list, ox, top, w, lane.height - 1.0, c.info.opacity(0.2));
+                }
+                if let Some((first, last)) = layout::key_extent(&s.sequence, binding) {
+                    let (a, b) = (view.x(first), view.x(last));
                     rounded(list, ox + a, y - 2.0, b - a, 4.0, 2.0, color.opacity(0.35));
                 }
-                for (id, _, x, _) in points {
-                    let tint = if s.selected.contains(&id) {
+                for (id, _, x, _) in layout::points(&s.sequence, view, lane, None, shown) {
+                    let tint = if s.selected.keys.contains(&id) {
                         c.warning
                     } else {
                         color
@@ -285,9 +308,12 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32,
                 let Some(track) = s.sequence.track(id) else {
                     continue;
                 };
+                if s.selected.tracks.contains(&id) {
+                    rect(list, ox, top, w, lane.height - 1.0, c.info.opacity(0.2));
+                }
                 let dim = if track.muted { 0.35 } else { 1.0 };
                 let key_color = |key: Id| {
-                    if s.selected.contains(&key) {
+                    if s.selected.keys.contains(&key) {
                         c.warning
                     } else {
                         c.foreground.opacity(0.85 * dim)
@@ -295,7 +321,7 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32,
                 };
                 match &track.data {
                     TrackData::Property { keys, .. } => {
-                        let range = layout::value_range(&s.sequence, id);
+                        let range = s.ranges.get(&id).copied();
                         let tall = lane.height > ROW_HEIGHT;
                         if let Some(range) = range {
                             // Tall: the curve. Short: its shape as a sparkline.
@@ -315,16 +341,17 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32,
                             );
                         }
                         if tall {
-                            for (key, channel, x, py) in layout::points(&s.sequence, view, lane) {
+                            let points = layout::points(&s.sequence, view, lane, range, shown);
+                            for (key, channel, x, py) in points {
                                 let tint = match channel {
-                                    _ if s.selected.contains(&key) => c.warning,
+                                    _ if s.selected.keys.contains(&key) => c.warning,
                                     Some(channel) => channel_color(channel),
                                     None => c.foreground,
                                 };
                                 key_shape(list, ox + x, origin + py, 4.5, Some(Interp::Auto), tint);
                             }
                         } else {
-                            for k in keys {
+                            for k in layout::within(keys, |k| k.t, span) {
                                 key_shape(
                                     list,
                                     ox + view.x(k.t),
@@ -337,7 +364,7 @@ fn paint_rows(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, w): (f32, f32,
                         }
                     }
                     TrackData::Events(events) => {
-                        for e in events {
+                        for e in layout::within(events, |e| e.t, span) {
                             key_shape(list, ox + view.x(e.t), y, 7.0, None, key_color(e.id));
                             if e.required {
                                 rect(list, ox + view.x(e.t) - 1.0, y + 8.0, 8.0, 2.0, c.warning);
@@ -421,7 +448,7 @@ fn paint(list: &mut DrawList, s: &Scene, bounds: Bounds<Pixels>) {
     paint_strip(list, s, c, (ox, oy, w));
     paint_cuts(list, s, c, (ox, oy, w));
     list.clip(area(ox, oy + HEAD_HEIGHT, w, body - HEAD_HEIGHT), |list| {
-        paint_rows(list, s, c, (ox, oy, w));
+        paint_rows(list, s, c, (ox, oy, w, body - HEAD_HEIGHT));
     });
 
     // Outside the sequence.
@@ -446,7 +473,7 @@ fn paint(list: &mut DrawList, s: &Scene, bounds: Bounds<Pixels>) {
         c.info,
     );
 
-    for marker in &s.sequence.markers {
+    for marker in s.shown_markers(w) {
         let x = ox + view.x(marker.t);
         key_shape(list, x + 1.0, oy + 7.0, 6.0, None, rgb(0x22c55e).into());
         rect(
@@ -501,7 +528,7 @@ fn paint_labels(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, width): (f32
             false,
         );
     }
-    for marker in &sequence.markers {
+    for marker in s.shown_markers(width) {
         list.text(
             &marker.name,
             ox + view.x(marker.t) + 11.0,
@@ -563,8 +590,21 @@ fn paint_labels(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, width): (f32
 }
 
 impl SequencerEditor {
+    /// The curve lane ranges of the sequence as it is.
+    fn ranges(&mut self) -> Arc<HashMap<Id, (f64, f64)>> {
+        let revision = self.model.version().0;
+        if self.ranges.0 != revision {
+            self.ranges = (
+                revision,
+                Arc::new(layout::value_ranges(&self.model.sequence)),
+            );
+        }
+        self.ranges.1.clone()
+    }
+
     /// What the lanes show now.
     fn scene(&mut self, cx: &mut Context<Self>) -> Scene {
+        let ranges = self.ranges();
         let theme = cx.theme();
         let colors = Colors {
             background: theme.background,
@@ -618,14 +658,14 @@ impl SequencerEditor {
             lanes: layout::lanes(&sequence, &self.rows),
             sequence,
             view,
-            selected: self.model.selected.clone(),
-            selected_shot: self.model.selected_shot,
+            selected: self.model.selection.clone(),
+            ranges,
             time: self.model.time,
             scroll: self.scroll,
             ticks,
             stills,
             selection_box: match &self.drag {
-                Some(Drag::Box { from, to }) => Some((*from, *to)),
+                Some(Drag::Box { from, to, .. }) => Some((*from, *to)),
                 _ => None,
             },
         }

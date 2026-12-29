@@ -323,7 +323,10 @@ impl SequencerEditor {
                     icon("seq-undo", IconName::Undo),
                     "Undo (Ctrl+Z)",
                     cx,
-                    |t, _| t.model.undo(),
+                    |t, _| {
+                        t.end_drag();
+                        t.model.undo()
+                    },
                 )
                 .disabled(!self.model.can_undo()),
             )
@@ -332,7 +335,10 @@ impl SequencerEditor {
                     icon("seq-redo", IconName::Redo),
                     "Redo (Ctrl+Y)",
                     cx,
-                    |t, _| t.model.redo(),
+                    |t, _| {
+                        t.end_drag();
+                        t.model.redo()
+                    },
                 )
                 .disabled(!self.model.can_redo()),
             )
@@ -560,7 +566,7 @@ impl SequencerEditor {
     fn details(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let sequence = &self.model.sequence;
-        let selected = self.model.selected.clone();
+        let selected = self.model.selection.clone();
         let muted = theme.muted_foreground;
         let mut body = v_flex()
             .id("seq-details-body")
@@ -570,12 +576,21 @@ impl SequencerEditor {
             .p_2()
             .gap_1()
             .text_xs();
+        let delete = |label: &'static str| Button::new("seq-delete").label(label);
+        // The one cut selected, with nothing else.
+        let only_shot = (selected.sections.len() == 1
+            && selected.keys.is_empty()
+            && selected.tracks.is_empty()
+            && selected.bindings.is_empty())
+        .then(|| {
+            sequence
+                .shots
+                .iter()
+                .position(|s| selected.sections.contains(&s.id))
+        })
+        .flatten();
 
-        if let Some(index) = self
-            .model
-            .selected_shot
-            .filter(|i| *i < sequence.shots.len())
-        {
+        if let Some(index) = only_shot {
             let shot = sequence.shots[index].clone();
             let start = sequence.timecode(shot.start);
             let frames = (sequence.shot_end(index) - shot.start) / sequence.ticks_per_frame();
@@ -605,71 +620,63 @@ impl SequencerEditor {
                         })),
                 );
             }
-            body = body.child(self.command(
-                Button::new("seq-delete-shot").label("Delete cut"),
-                "Delete",
-                cx,
-                |t, _| t.delete_selection(),
-            ));
+            body = body.child(self.command(delete("Delete cut"), "Delete", cx, |t, _| {
+                t.delete_selection()
+            }));
         } else if !selected.is_empty() {
+            let count = |n: usize, one: &str| {
+                (n > 0).then(|| format!("{n} {one}{}", if n == 1 { "" } else { "s" }))
+            };
             let is_event = sequence.tracks.iter().any(|t| {
-                matches!(&t.data, TrackData::Events(e) if e.iter().any(|e| selected.contains(&e.id)))
+                matches!(&t.data, TrackData::Events(e)
+                    if e.iter().any(|e| selected.keys.contains(&e.id)))
             });
-            let one = (selected.len() == 1).then(|| key_summary(sequence, selected[0]));
-            match one.flatten() {
+            let one = selected
+                .keys
+                .first()
+                .filter(|_| selected.keys.len() == 1)
+                .and_then(|key| key_summary(sequence, *key));
+            match one {
                 Some((path, value)) => {
                     body = body.child(div().text_color(muted).child(path)).child(value);
                 }
-                None => body = body.child(format!("{} keys selected", selected.len())),
+                None => body = body.children(count(selected.keys.len(), "key")),
             }
-            let mut shapes = h_flex().gap_1();
-            for (id, label, interp) in [
-                ("seq-auto", "Auto", Interp::Auto),
-                ("seq-ease", "Ease", Interp::Ease),
-                ("seq-linear", "Linear", Interp::Linear),
-                ("seq-step", "Step", Interp::Step),
-            ] {
-                shapes = shapes.child(self.command(
-                    Button::new(id).label(label),
-                    "Shape after the key",
-                    cx,
-                    move |t, _| {
-                        let selected = t.model.selected.clone();
-                        t.model.edit(|s| s.set_interp(&selected, interp));
-                    },
-                ));
+            body = body
+                .children(count(selected.sections.len(), "cut"))
+                .children(count(selected.tracks.len(), "track"))
+                .children(count(selected.bindings.len(), "object"));
+            if !selected.keys.is_empty() {
+                let mut shapes = h_flex().gap_1();
+                for (id, label, interp) in [
+                    ("seq-auto", "Auto", Interp::Auto),
+                    ("seq-ease", "Ease", Interp::Ease),
+                    ("seq-linear", "Linear", Interp::Linear),
+                    ("seq-step", "Step", Interp::Step),
+                ] {
+                    shapes = shapes.child(self.command(
+                        Button::new(id).label(label),
+                        "Shape after the key",
+                        cx,
+                        move |t, _| t.set_interp(interp),
+                    ));
+                }
+                body = body.child(shapes);
             }
-            body = body.child(shapes);
             if is_event {
                 body = body.child(self.command(
                     Button::new("seq-required").label("Required"),
                     "Fire even when the sequence is skipped or interrupted",
                     cx,
-                    |t, _| {
-                        let selected = t.model.selected.clone();
-                        t.model.edit(|s| {
-                            for track in &mut s.tracks {
-                                if let TrackData::Events(events) = &mut track.data {
-                                    for e in events.iter_mut().filter(|e| selected.contains(&e.id))
-                                    {
-                                        e.required ^= true;
-                                    }
-                                }
-                            }
-                        });
-                    },
+                    |t, _| t.toggle_required(),
                 ));
             }
-            body = body.child(self.command(
-                Button::new("seq-delete").label("Delete"),
-                "Delete",
-                cx,
-                |t, _| t.delete_selection(),
-            ));
+            body = body
+                .child(self.command(delete("Delete"), "Delete", cx, |t, _| t.delete_selection()));
         } else {
             body = body.text_color(muted).children(
                 [
-                    "Select a key or a cut.",
+                    "Select keys, cuts, tracks or objects.",
                     "Space  play",
                     "1-9  cut to camera",
                     "↑ ↓  previous / next cut",
@@ -713,7 +720,7 @@ impl SequencerEditor {
                     .text_color(theme.foreground)
                     .child(self.model.status.clone()),
             )
-            .child(format!("{} keys selected", self.model.selected.len()))
+            .child(format!("{} keys selected", self.model.selection.keys.len()))
             .child(format!("{} shots", sequence.shots.len()))
             .child(format!("{} fps", sequence.fps))
     }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 
@@ -18,6 +18,10 @@ fn with_track() -> (Sequence, Id) {
     (seq, track)
 }
 
+fn ids(id: Id) -> BTreeSet<Id> {
+    BTreeSet::from([id])
+}
+
 fn keys(seq: &Sequence, track: Id) -> &[Key] {
     match &seq.track(track).unwrap().data {
         TrackData::Property { keys, .. } => keys,
@@ -35,7 +39,7 @@ fn interpolation_shapes_hit_their_keys_and_differ_between() {
         (Interp::Ease, 1.5625),
         (Interp::Step, 0.0),
     ] {
-        seq.set_interp(&[a], interp);
+        seq.set_interp(&ids(a), interp);
         let k = keys(&seq, track);
         assert_eq!(evaluate(k, S), Some(Value::Number(quarter)), "{interp:?}");
         assert_eq!(evaluate(k, -S), Some(Value::Number(0.0)));
@@ -50,9 +54,9 @@ fn vectors_blend_per_channel_and_text_holds() {
     let k = seq
         .set_key(track, 2 * S, Value::Vector(vec![2.0, 2.0, 0.0]))
         .unwrap();
-    seq.set_interp(&[k], Interp::Linear);
+    seq.set_interp(&ids(k), Interp::Linear);
     let first = keys(&seq, track)[0].id;
-    seq.set_interp(&[first], Interp::Linear);
+    seq.set_interp(&ids(first), Interp::Linear);
     assert_eq!(
         evaluate(keys(&seq, track), S),
         Some(Value::Vector(vec![1.0, 2.0, 2.0]))
@@ -71,7 +75,7 @@ fn moving_a_key_onto_another_replaces_it() {
     let (mut seq, track) = with_track();
     let a = seq.set_key(track, 0, Value::Number(1.0)).unwrap();
     seq.set_key(track, S, Value::Number(2.0));
-    seq.move_keys(&[a], S);
+    seq.move_keys(&ids(a), S);
     assert_eq!(keys(&seq, track).len(), 1);
     assert_eq!(keys(&seq, track)[0].value, Value::Number(1.0));
 }
@@ -129,7 +133,7 @@ fn offsetting_a_key_changes_one_channel_and_leaves_text_alone() {
     let a = seq
         .set_key(track, 0, Value::Vector(vec![1.0, 2.0, 3.0]))
         .unwrap();
-    seq.offset_keys(&[a], 1, 10.0);
+    seq.offset_keys(&ids(a), 1, 10.0);
     assert_eq!(
         keys(&seq, track)[0].value,
         Value::Vector(vec![1.0, 12.0, 3.0])
@@ -226,32 +230,6 @@ fn punching_a_camera_leaves_splits_elsewhere() {
 }
 
 #[test]
-fn an_edit_that_changes_nothing_keeps_redo() {
-    let (mut seq, track) = with_track();
-    let mut history = History::default();
-    let blank = seq.clone();
-    history.checkpoint(&seq);
-    seq.set_key(track, 0, Value::Number(1.0));
-    assert!(!history.drop_unchanged(&seq));
-    let keyed = seq.clone();
-    assert!(history.undo(&mut seq));
-    assert_eq!(seq, blank);
-
-    // A click on a key: a checkpoint, then nothing.
-    history.checkpoint(&seq);
-    assert!(history.drop_unchanged(&seq));
-    assert!(history.redo(&mut seq));
-    assert_eq!(seq, keyed);
-
-    // A real edit takes redo away.
-    history.undo(&mut seq);
-    history.checkpoint(&seq);
-    seq.add_marker(0, "m");
-    assert!(!history.drop_unchanged(&seq));
-    assert!(!history.can_redo());
-}
-
-#[test]
 fn keying_a_missing_track_or_an_existing_key_allocates_nothing() {
     let (mut seq, track) = with_track();
     seq.set_key(track, 0, Value::Number(1.0));
@@ -319,4 +297,55 @@ fn a_sub_sequence_that_ended_holds_what_it_wrote_last() {
     assert_eq!(at(2 * S), Some(Value::Number(1.0)));
     assert_eq!(at(9 * S), Some(Value::Number(5.0)));
     assert!(parent.tracks.is_empty(), "the asset is as it was");
+}
+
+#[test]
+fn a_version_1_file_reads_unchanged_and_is_saved_as_the_current_version() {
+    let old = br#"{"version":1,"name":"Old","fps":30,"duration":96000,
+        "bindings":[{"id":1,"name":"Door","target":{"Object":"door"}}],
+        "tracks":[{"id":2,"binding":1,"data":{"Property":{"component":"Transform",
+            "property":"rotation","keys":[{"id":3,"t":48000,"value":{"Number":4.0}}]}}}],
+        "markers":[{"id":4,"t":0,"name":"m"}]}"#;
+    let read = Sequence::from_json(old).unwrap();
+    assert_eq!(read.version, VERSION);
+    assert_eq!(
+        (read.name.as_str(), read.fps, read.duration),
+        ("Old", 30, 2 * S)
+    );
+    assert_eq!(read.bindings.len(), 1);
+    assert_eq!(keys(&read, 2)[0].value, Value::Number(4.0));
+    assert_eq!(read.markers[0].name, "m");
+    let saved = read.to_json().unwrap();
+    assert!(saved.contains("\"version\": 2"));
+    assert_eq!(Sequence::from_json(saved.as_bytes()).unwrap(), read);
+}
+
+#[test]
+fn a_newer_or_unversioned_file_is_refused() {
+    // Whatever shape a newer version has, the version is what is reported.
+    let newer = Sequence::from_json(br#"{"version":99,"tracks":7}"#).unwrap_err();
+    assert!(newer.contains("newer"), "{newer}");
+    assert!(Sequence::from_json(br#"{"name":"x"}"#).is_err());
+    assert!(Sequence::from_json(br#"{"version":0}"#).is_err());
+    assert!(Sequence::from_json(b"[]").is_err());
+}
+
+#[test]
+fn removing_a_binding_takes_its_tracks_and_cuts_unless_a_track_is_locked() {
+    let (mut seq, track) = with_track();
+    let door = seq.bindings[0].id;
+    let camera = seq.add_binding("A", Target::Object("a".into()));
+    seq.punch_camera(0, camera);
+    seq.punch_camera(5 * S, door);
+    seq.tracks[0].locked = true;
+    seq.remove_bindings(&ids(door));
+    assert!(seq.binding(door).is_some() && seq.track(track).is_some());
+    seq.remove_tracks(&ids(track));
+    assert!(seq.track(track).is_some(), "a locked track stays");
+    seq.tracks[0].locked = false;
+    seq.remove_bindings(&ids(camera));
+    let cuts: Vec<_> = seq.shots.iter().map(|s| (s.start, s.camera)).collect();
+    assert_eq!(cuts, [(0, door)]);
+    seq.remove_bindings(&ids(door));
+    assert!(seq.tracks.is_empty() && seq.shots.is_empty());
 }
