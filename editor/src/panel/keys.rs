@@ -36,6 +36,14 @@ actions!(
         GoToEnd,
         /// Delete the selected keys, cuts, tracks and objects.
         DeleteSelection,
+        /// Copy the selected keys, cuts, tracks and objects.
+        CopySelection,
+        /// Copy the selection and delete it.
+        CutSelection,
+        /// Paste at the playhead.
+        PasteClipboard,
+        /// Duplicate the selected keys, cuts and tracks.
+        DuplicateSelection,
         /// Select every key.
         SelectAll,
         /// Select nothing.
@@ -87,6 +95,10 @@ fn default_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("end", GoToEnd, at),
         KeyBinding::new("delete", DeleteSelection, at),
         KeyBinding::new("backspace", DeleteSelection, at),
+        KeyBinding::new("secondary-c", CopySelection, at),
+        KeyBinding::new("secondary-x", CutSelection, at),
+        KeyBinding::new("secondary-v", PasteClipboard, at),
+        KeyBinding::new("secondary-d", DuplicateSelection, at),
         KeyBinding::new("secondary-a", SelectAll, at),
         KeyBinding::new("escape", ClearSelection, at),
         KeyBinding::new("s", SplitCut, at),
@@ -158,6 +170,21 @@ impl SequencerEditor {
         let panel = on::<DeleteSelection>(panel, cx, |t, _| {
             t.end_drag();
             t.delete_selection();
+        });
+        let panel = on::<CopySelection>(panel, cx, |t, cx| {
+            t.copy_selection(cx);
+        });
+        let panel = on::<CutSelection>(panel, cx, |t, cx| {
+            t.end_drag();
+            t.cut_selection(cx);
+        });
+        let panel = on::<PasteClipboard>(panel, cx, |t, cx| {
+            t.end_drag();
+            t.paste(cx);
+        });
+        let panel = on::<DuplicateSelection>(panel, cx, |t, _| {
+            t.end_drag();
+            t.duplicate_selection();
         });
         let panel = on::<SelectAll>(panel, cx, |t, _| {
             let all = Selection::all_keys(&t.model.sequence);

@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::*;
-use sequencer_format::{Id, TrackData, Value};
+use sequencer_format::{Id, Onto, TrackData, Value};
 use ui::button::{Button, ButtonVariants as _};
 use ui::input::{InputEvent, InputState, TextInput};
 use ui::popup_menu::PopupMenuExt as _;
@@ -12,7 +12,7 @@ use ui::{h_flex, v_flex, ActiveTheme, IconName, Selectable as _, Sizable as _};
 use super::{binding_color, Drag, SequencerEditor};
 use crate::layout::{self, Row, CUTS_HEIGHT, NAV_HEIGHT, RULER_HEIGHT, STRIP_HEIGHT};
 use crate::level;
-use crate::selection::Kind;
+use crate::selection::{Kind, Selection};
 
 impl SequencerEditor {
     /// A row's name, which selects what the row is of.
@@ -32,10 +32,54 @@ impl SequencerEditor {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     let extend = event.modifiers.shift;
-                    this.model.select(|s| s.click(kind, &[target], extend));
+                    this.model.select(|s| s.pick(kind, &[target], extend));
+                    if kind == Kind::Track {
+                        let tracks = this.model.selection.tracks.clone();
+                        this.drag = Some(Drag::Rows {
+                            tracks,
+                            copy: event.modifiers.alt,
+                        });
+                    }
                     cx.notify();
                 }),
             )
+    }
+
+    /// Dropping dragged tracks on an object's row: Alt copies them there.
+    fn drop_rows(&mut self, binding: Id) {
+        let Some(Drag::Rows { tracks, copy: true }) = &self.drag else {
+            return;
+        };
+        let from_elsewhere = tracks.iter().any(|id| {
+            self.model
+                .sequence
+                .track(*id)
+                .is_some_and(|t| t.binding != binding)
+        });
+        if !from_elsewhere {
+            return;
+        }
+        let mut picked = self.model.selection.picked();
+        let none = Default::default();
+        (picked.keys, picked.bindings, picked.shots) = (&none, &none, &none);
+        picked.tracks = tracks;
+        let Some(clip) = self.model.sequence.copy(picked) else {
+            return;
+        };
+        self.drag = None;
+        let at = self.model.time;
+        let target = [binding].into();
+        self.model.edit_selecting(|s| {
+            let made = s.paste(
+                &clip,
+                at,
+                Onto {
+                    tracks: &none,
+                    bindings: &target,
+                },
+            );
+            Some(Selection::of_pasted(made))
+        });
     }
 
     fn search_box(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -328,6 +372,19 @@ impl SequencerEditor {
                 .border_b_1()
                 .border_color(theme.border.opacity(0.5))
                 .text_xs();
+            let onto = match lane.row {
+                Row::Object(binding) => Some(binding),
+                Row::Track(track) => self.model.sequence.track(track).map(|t| t.binding),
+            };
+            let element = element.on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if let Some(binding) = onto {
+                        this.drop_rows(binding);
+                    }
+                    this.finish_drag(cx);
+                }),
+            );
             let child = match lane.row {
                 Row::Object(binding) => self.object_row(element, binding, cx),
                 Row::Track(track) => self.track_row(element, track, index, cx),

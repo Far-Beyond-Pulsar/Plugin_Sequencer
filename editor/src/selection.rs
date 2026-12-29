@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use sequencer_format::{Id, Sequence, TrackData};
+use sequencer_format::{Id, Pasted, Picked, Sequence, TrackData};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -28,6 +28,32 @@ impl Selection {
             && self.tracks.is_empty()
             && self.bindings.is_empty()
             && self.sections.is_empty()
+    }
+
+    /// What the clipboard takes.
+    pub fn picked(&self) -> Picked<'_> {
+        Picked {
+            keys: &self.keys,
+            tracks: &self.tracks,
+            bindings: &self.bindings,
+            shots: &self.sections,
+        }
+    }
+
+    /// What a paste made: its keys, cuts and tracks, or its objects when it
+    /// made nothing else.
+    pub fn of_pasted(made: Pasted) -> Self {
+        let others = !(made.keys.is_empty() && made.tracks.is_empty() && made.shots.is_empty());
+        Self {
+            keys: made.keys,
+            tracks: made.tracks,
+            sections: made.shots,
+            bindings: if others {
+                BTreeSet::new()
+            } else {
+                made.bindings
+            },
+        }
     }
 
     fn of(&mut self, kind: Kind) -> &mut BTreeSet<Id> {

@@ -17,7 +17,7 @@ mod side;
 mod timeline;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -51,6 +51,23 @@ enum Drag {
         /// In a curve lane: the channel, where it was grabbed and the value a
         /// pixel is worth.
         value: Option<(usize, f32, f64)>,
+        /// The keys grabbed.
+        ids: BTreeSet<Id>,
+        /// Alt: copies move and the originals stay.
+        copy: bool,
+    },
+    /// Alt-dragging a cut, to lay a copy of it elsewhere.
+    CopyShot {
+        grabbed: Tick,
+        span: (Tick, Tick),
+        camera: Id,
+        before: Arc<Sequence>,
+    },
+    /// Dragging rows of the track list onto another row.
+    Rows {
+        tracks: BTreeSet<Id>,
+        /// Alt: copies go there.
+        copy: bool,
     },
     /// Scrubbing a property's value beside its name.
     Value {

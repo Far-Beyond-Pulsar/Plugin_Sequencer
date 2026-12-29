@@ -1,10 +1,12 @@
 //! What the buttons and shortcuts do to the sequence.
 
-use sequencer_format::{evaluate, EventKey, Id, Interp, Tick, TrackData, Value};
+use gpui::{App, ClipboardItem};
+use sequencer_format::{evaluate, Clip, EventKey, Id, Interp, Onto, Tick, TrackData, Value};
 use sequencer_runtime::director::PropertyRef;
 
 use super::SequencerEditor;
 use crate::level::{self, Addable};
+use crate::selection::Selection;
 
 impl SequencerEditor {
     /// Move to the previous or next cut.
@@ -63,6 +65,81 @@ impl SequencerEditor {
             s.remove_tracks(&selected.tracks);
             s.remove_bindings(&selected.bindings);
         });
+    }
+
+    /// Put the selection on the system clipboard; false with nothing to copy.
+    pub(super) fn copy_selection(&mut self, cx: &mut App) -> bool {
+        let clip = self.model.sequence.copy(self.model.selection.picked());
+        let Some(json) = clip.and_then(|clip| clip.to_json().ok()) else {
+            return false;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(json));
+        self.model.status = "Copied".into();
+        true
+    }
+
+    pub(super) fn cut_selection(&mut self, cx: &mut App) {
+        if self.copy_selection(cx) {
+            self.delete_selection();
+            self.model.status = "Cut".into();
+        }
+    }
+
+    /// Paste the clipboard's clip at the playhead.
+    pub(super) fn paste(&mut self, cx: &mut App) {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        match text.as_deref().and_then(Clip::from_json) {
+            Some(Ok(clip)) => {
+                let at = self.model.time;
+                self.paste_clip(&clip, at);
+            }
+            Some(Err(error)) => self.model.status = format!("Could not paste: {error}"),
+            None => self.model.status = "The clipboard holds nothing from a sequence".into(),
+        }
+    }
+
+    /// One undoable paste, which selects what it made.
+    pub(super) fn paste_clip(&mut self, clip: &Clip, at: Tick) {
+        let selected = self.model.selection.clone();
+        let mut pasted = false;
+        self.model.edit_selecting(|s| {
+            let made = s.paste(
+                clip,
+                at,
+                Onto {
+                    tracks: &selected.tracks,
+                    bindings: &selected.bindings,
+                },
+            );
+            pasted = !made.is_empty();
+            pasted.then(|| Selection::of_pasted(made))
+        });
+        self.model.status = if pasted {
+            "Pasted".into()
+        } else {
+            "Nothing could be pasted (is the track locked?)".into()
+        };
+    }
+
+    /// Copy the selected keys and cuts just after themselves, and the selected
+    /// tracks beside themselves. The clipboard is left alone.
+    pub(super) fn duplicate_selection(&mut self) {
+        let selected = self.model.selection.clone();
+        let mut picked = selected.picked();
+        // An object is in a sequence once.
+        let none = Default::default();
+        picked.bindings = &none;
+        let Some(clip) = self.model.sequence.copy(picked) else {
+            self.model.status = "Select keys, cuts or tracks to duplicate".into();
+            return;
+        };
+        let at = self
+            .model
+            .sequence
+            .picked_span(picked)
+            .map_or(0, |(_, end)| end);
+        self.model.select(|s| *s = Selection::default());
+        self.paste_clip(&clip, at);
     }
 
     pub(super) fn set_interp(&mut self, interp: Interp) {

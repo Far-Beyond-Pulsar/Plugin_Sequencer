@@ -719,6 +719,8 @@ impl SequencerEditor {
                     "Space  play",
                     "1-9  cut to camera",
                     "↑ ↓  previous / next cut",
+                    "Ctrl+C X V  copy, cut, paste",
+                    "Ctrl+D  duplicate, Alt-drag copies",
                     "S  split cut    M  marker",
                     "C  curves    N  snap    F  fit",
                     "Wheel zooms, Ctrl+wheel pans,",

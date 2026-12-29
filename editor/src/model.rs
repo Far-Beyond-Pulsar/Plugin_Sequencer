@@ -226,6 +226,28 @@ impl Model {
         self.commit();
     }
 
+    /// One undoable edit that selects what it made.
+    pub fn edit_selecting(&mut self, edit: impl FnOnce(&mut Sequence) -> Option<Selection>) {
+        self.begin();
+        let sequence = Arc::make_mut(&mut self.sequence);
+        let made = edit(sequence);
+        if sequence.level.is_none() && !sequence.is_empty() {
+            sequence.level = level::open_path();
+        }
+        let changed = self
+            .pending
+            .as_ref()
+            .is_some_and(|(before, _)| **before != *self.sequence);
+        if changed {
+            if let Some(made) = made {
+                self.selection = Arc::new(made);
+            }
+            Arc::make_mut(&mut self.selection).retain_existing(&self.sequence);
+            self.changed();
+        }
+        self.commit();
+    }
+
     /// Change the selection.
     pub fn select(&mut self, change: impl FnOnce(&mut Selection)) {
         change(Arc::make_mut(&mut self.selection));

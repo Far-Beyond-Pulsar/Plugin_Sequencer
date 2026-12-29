@@ -77,14 +77,28 @@ impl SequencerEditor {
                 self.drag = Some(Drag::Cut { index });
             }
             Hit::Shot(index) => {
-                if let Some(id) = self.model.sequence.shots.get(index).map(|s| s.id) {
-                    self.model.select(|s| s.click(Kind::Section, &[id], extend));
+                let shot = self.model.sequence.shots.get(index).cloned();
+                if let Some(shot) = shot {
+                    self.model
+                        .select(|s| s.click(Kind::Section, &[shot.id], extend));
+                    if event.modifiers.alt {
+                        self.model.begin();
+                        self.drag = Some(Drag::CopyShot {
+                            grabbed: t,
+                            span: (shot.start, self.model.sequence.shot_end(index)),
+                            camera: shot.camera,
+                            before: self.model.sequence.clone(),
+                        });
+                    } else {
+                        self.model.seek(t);
+                        self.drag = Some(Drag::Scrub);
+                    }
                 }
-                self.model.seek(t);
-                self.drag = Some(Drag::Scrub);
             }
-            Hit::Key(id, channel) => self.grab_keys(&[id], channel, t, y, extend),
-            Hit::Keys(ids) => self.grab_keys(&ids, None, t, y, extend),
+            Hit::Key(id, channel) => {
+                self.grab_keys(&[id], channel, t, y, extend, event.modifiers.alt)
+            }
+            Hit::Keys(ids) => self.grab_keys(&ids, None, t, y, extend, event.modifiers.alt),
             Hit::Row(_) | Hit::Empty => {
                 if !extend {
                     self.model.select(|s| *s = Selection::default());
@@ -106,6 +120,7 @@ impl SequencerEditor {
         t: Tick,
         y: f32,
         extend: bool,
+        copy: bool,
     ) {
         self.model.select(|s| s.pick(Kind::Key, ids, extend));
         self.model.begin();
@@ -124,6 +139,8 @@ impl SequencerEditor {
             grabbed: t,
             before: self.model.sequence.clone(),
             value,
+            ids: self.model.selection.keys.clone(),
+            copy,
         });
     }
 
@@ -164,20 +181,52 @@ impl SequencerEditor {
                 grabbed,
                 before,
                 value,
+                ids,
+                copy,
             }) => {
                 let mut delta = t - *grabbed;
                 if model.snap {
                     delta = before.snap(delta);
                 }
                 let mut moved = Sequence::clone(before);
-                let keys = &model.selection.keys;
-                moved.move_keys(keys, delta);
+                let keys = if *copy && delta != 0 {
+                    moved.duplicate_keys(ids, delta)
+                } else {
+                    moved.move_keys(ids, delta);
+                    ids.clone()
+                };
                 if let Some((channel, from, per_pixel)) = value {
                     let dv = f64::from(*from - y) * *per_pixel;
-                    moved.offset_keys(keys, *channel, dv);
+                    moved.offset_keys(&keys, *channel, dv);
+                }
+                if moved != *model.sequence {
+                    Arc::make_mut(&mut model.selection).keys = keys;
+                    model.sequence = Arc::new(moved);
+                    model.changed();
+                }
+            }
+            Some(Drag::CopyShot {
+                grabbed,
+                span: (from, to),
+                camera,
+                before,
+            }) => {
+                let mut delta = t - *grabbed;
+                if model.snap {
+                    delta = before.snap(delta);
+                }
+                let mut moved = Sequence::clone(before);
+                let mut made = None;
+                if delta != 0 {
+                    let length = *to - *from;
+                    let start = (*from + delta).clamp(0, (moved.duration - length).max(0));
+                    made = moved.overwrite_shots(start, start + length, *camera);
                 }
                 if moved != *model.sequence {
                     model.sequence = Arc::new(moved);
+                    if let Some(made) = made {
+                        model.select(|s| s.click(Kind::Section, &[made], false));
+                    }
                     model.changed();
                 }
             }
@@ -203,7 +252,7 @@ impl SequencerEditor {
                 Arc::make_mut(&mut model.sequence).set_key(track, t, value);
                 model.changed();
             }
-            Some(Drag::Overview) | None => {}
+            Some(Drag::Overview | Drag::Rows { .. }) | None => {}
         }
         cx.notify();
     }

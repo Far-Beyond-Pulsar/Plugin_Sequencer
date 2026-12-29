@@ -221,6 +221,42 @@ impl Sequence {
         }
     }
 
+    /// Show `camera` over `[from, to)`, replacing what was there; the cut that
+    /// was on air at `to` resumes. Returns the shot showing `camera` from
+    /// `from`, `None` for an empty span.
+    pub fn overwrite_shots(&mut self, from: Tick, to: Tick, camera: Id) -> Option<Id> {
+        let (from, to) = (from.clamp(0, self.duration), to.clamp(0, self.duration));
+        if from >= to {
+            return None;
+        }
+        let resume = self.shot_at(to).map(|s| s.camera);
+        self.shots.retain(|s| s.start < from || s.start >= to);
+        let index = self.shots.partition_point(|s| s.start < from);
+        let start = if index == 0 { 0 } else { from };
+        let id = self.alloc_id();
+        self.shots.insert(index, Shot { id, start, camera });
+        if let Some(resume) = resume {
+            if to < self.duration && self.shots.iter().all(|s| s.start != to) {
+                let id = self.alloc_id();
+                self.shots.insert(
+                    index + 1,
+                    Shot {
+                        id,
+                        start: to,
+                        camera: resume,
+                    },
+                );
+            }
+        }
+        self.join_shot(index + 1);
+        let before = index.checked_sub(1).map(|i| self.shots[i].clone());
+        self.join_shot(index);
+        match before {
+            Some(before) if before.camera == camera => Some(before.id),
+            _ => Some(id),
+        }
+    }
+
     /// Remove the shots in `ids`; their neighbours take over the time.
     pub fn delete_shots(&mut self, ids: &BTreeSet<Id>) {
         self.retain_shots(|s| !ids.contains(&s.id));

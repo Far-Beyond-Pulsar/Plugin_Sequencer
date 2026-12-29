@@ -5,6 +5,7 @@
 //! key. A track names its target by binding, component class and property;
 //! nothing here knows any component.
 
+mod clipboard;
 mod edit;
 mod eval;
 mod migrate;
@@ -14,6 +15,9 @@ mod value;
 
 use serde::{Deserialize, Serialize};
 
+pub use clipboard::{
+    Clip, ClipObject, ClipShot, ClipTrack, Onto, Pasted, Picked, CLIP_KIND, CLIP_VERSION,
+};
 pub use eval::{evaluate, PropertyValue};
 pub use nest::MAX_DEPTH;
 pub use pose::{Posed, Values};

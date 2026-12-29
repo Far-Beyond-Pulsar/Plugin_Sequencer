@@ -740,7 +740,12 @@ impl SequencerEditor {
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.finish_drag(cx)),
+                cx.listener(|this, _, _, cx| {
+                    // A row being dragged is dropped by the track list.
+                    if !matches!(this.drag, Some(Drag::Rows { .. })) {
+                        this.finish_drag(cx);
+                    }
+                }),
             )
             .on_scroll_wheel(cx.listener(Self::wheel))
             .children(surface.map(|surface| wgpu_surface(surface).absolute().size_full()))
