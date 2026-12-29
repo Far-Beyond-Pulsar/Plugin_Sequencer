@@ -585,7 +585,12 @@ impl Director {
         }
         let objects = &player.objects;
         let mut due = Vec::new();
-        for track in player.sequence.tracks.iter().filter(|t| !t.muted && authority) {
+        for track in player
+            .sequence
+            .tracks
+            .iter()
+            .filter(|t| !t.muted && authority)
+        {
             let (TrackData::Events(events), Some(object)) =
                 (&track.data, objects.get(&track.binding))
             else {
@@ -717,7 +722,10 @@ impl Director {
             let camera = p.sequence.shot_at(t)?.camera;
             let dissolve = p.sequence.dissolve_at(t).map(|(shot, weight)| {
                 // One value per play, pass and shot.
-                (weight, p.id << 48 | (p.loops & 0xffff) << 32 | u64::from(shot.id))
+                (
+                    weight,
+                    p.id << 48 | (p.loops & 0xffff) << 32 | u64::from(shot.id),
+                )
             });
             Some((p.objects.get(&camera)?.clone(), dissolve))
         };

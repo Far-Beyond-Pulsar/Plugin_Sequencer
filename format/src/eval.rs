@@ -1,6 +1,4 @@
-use crate::{
-    slope_at, Id, Interp, Key, Sequence, Side, Tick, TrackData, Value, TICKS_PER_SECOND,
-};
+use crate::{slope_at, Id, Interp, Key, Sequence, Side, Tick, TrackData, Value, TICKS_PER_SECOND};
 
 /// What a track has a property of a binding hold.
 #[derive(Debug, PartialEq)]

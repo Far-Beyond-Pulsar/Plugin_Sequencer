@@ -1213,7 +1213,9 @@ fn aim(args: &Json, size: (u32, u32), cx: &mut App) -> Result<Shooting, String> 
             editor.model.time = t;
             editor.model.pose();
             let pose = level::camera_pose(&scene.read().world, &object);
-            let still = pose.and_then(|pose| Still::new(editor.monitors.origin(), &scene, Some(pipeline), pose, size));
+            let still = pose.and_then(|pose| {
+                Still::new(editor.monitors.origin(), &scene, Some(pipeline), pose, size)
+            });
             cx.notify();
             let Some(still) = still else {
                 restore(editor, time, previewing);
@@ -1596,7 +1598,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Intro.sequence");
         engine_fs::virtual_fs::write_file(&path, b"{}").unwrap();
-        let editor = cx.update(|cx| cx.new(|cx| SequencerEditor::new(path.clone(), pulsar_plugins::origin!(), cx)));
+        let editor = cx.update(|cx| {
+            cx.new(|cx| SequencerEditor::new(path.clone(), pulsar_plugins::origin!(), cx))
+        });
         // The file is read on an editor task.
         for _ in 0..200 {
             cx.run_until_parked();

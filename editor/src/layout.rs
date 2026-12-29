@@ -125,8 +125,10 @@ pub fn track_name(data: &TrackData) -> String {
             || "Events".into(),
             |e| format!("{} {}", e.component, e.method),
         ),
-        TrackData::Clips { driver, .. } => pulsar_timeline::driver(driver)
-            .map_or_else(|| format!("{driver} clips"), |d| format!("{} clips", d.label)),
+        TrackData::Clips { driver, .. } => pulsar_timeline::driver(driver).map_or_else(
+            || format!("{driver} clips"),
+            |d| format!("{} clips", d.label),
+        ),
         TrackData::Subtitles(_) => "Subtitles".into(),
     }
 }
@@ -310,10 +312,9 @@ pub fn key_extent(sequence: &Sequence, binding: Id) -> Option<(Tick, Tick)> {
         .filter_map(|t| match &t.data {
             TrackData::Property { keys, .. } => Some((keys.first()?.t, keys.last()?.t)),
             TrackData::Events(events) => Some((events.first()?.t, events.last()?.t)),
-            TrackData::Clips { clips, .. } => Some((
-                clips.first()?.start,
-                clips.iter().map(|c| c.end()).max()?,
-            )),
+            TrackData::Clips { clips, .. } => {
+                Some((clips.first()?.start, clips.iter().map(|c| c.end()).max()?))
+            }
             TrackData::Subtitles(lines) => Some((
                 lines.first()?.start,
                 lines.iter().map(|l| l.start + l.length).max()?,

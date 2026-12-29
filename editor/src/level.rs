@@ -17,8 +17,8 @@ use pulsar_scenedb::{Entity, World};
 use sequencer_format::{
     fade_of, Id, Posed, Sequence, Spawnable, Target, Tick, Value, Values, WorldTrack, TRANSFORM,
 };
-use sequencer_runtime::director::{PropertyRef, Stage};
 use sequencer_runtime::director::SpawnState;
+use sequencer_runtime::director::{PropertyRef, Stage};
 use sequencer_runtime::staging::Staging;
 use sequencer_runtime::world::{PropertyCache, WorldStage};
 use ui_level_editor::ai_sessions::open_editors;
@@ -426,12 +426,8 @@ impl Held {
         }
         self.loading = false;
         for (id, (name, spawn)) in wanted {
-            let state = sequencer_runtime::spawned::spawn(
-                &mut self.scene.write().world,
-                id,
-                name,
-                spawn,
-            );
+            let state =
+                sequencer_runtime::spawned::spawn(&mut self.scene.write().world, id, name, spawn);
             match state {
                 SpawnState::Ready => {
                     self.spawned.insert(id.clone(), (*spawn).clone());
@@ -613,7 +609,9 @@ impl Preview {
     ) {
         if let Some(held) = self.0.lock().as_mut() {
             held.media
-                .apply(scene, sequence, t, playing, speed, |binding| self.spawn_id(binding));
+                .apply(scene, sequence, t, playing, speed, |binding| {
+                    self.spawn_id(binding)
+                });
         }
     }
 

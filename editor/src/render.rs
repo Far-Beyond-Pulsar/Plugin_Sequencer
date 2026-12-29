@@ -218,13 +218,7 @@ fn run(ctx: &TaskContext, project: &Path, entries: &[RenderEntry]) -> Result<(),
         let name = entry.name();
         ctx.set_phase(format!("Rendering {name}"));
         let job = prepare(project, entry)?;
-        report(
-            ctx,
-            index,
-            entries.len(),
-            0.0,
-            format!("{name}: starting"),
-        );
+        report(ctx, index, entries.len(), 0.0, format!("{name}: starting"));
         render(ctx, project, &job, (index, entries.len()), &name)?;
         if !stopping(ctx) {
             let folder = output_folder(project, entry).display().to_string();
@@ -238,8 +232,7 @@ fn run(ctx: &TaskContext, project: &Path, entries: &[RenderEntry]) -> Result<(),
 /// The editor has every plugin and the script VM in it already, so there is
 /// nothing to build.
 fn command(project: &Path, job: &Path) -> Result<Command, String> {
-    let program =
-        std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
+    let program = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
     let mut command = Command::new(program);
     command
         .arg("--render-movie")

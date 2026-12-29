@@ -152,7 +152,13 @@ impl Still {
         let mailbox = mailbox(&engine)?;
         mailbox.set_render_pipeline(pipeline);
         mailbox.queue_camera(pose);
-        let runtime = runtime(origin, "Sequencer still", 0, UpdateMode::OnDemand(0), &engine);
+        let runtime = runtime(
+            origin,
+            "Sequencer still",
+            0,
+            UpdateMode::OnDemand(0),
+            &engine,
+        );
         runtime.set_output(target.clone());
         runtime.set_visible(true);
         runtime.request_frames(1);
