@@ -612,6 +612,7 @@ impl SequencerEditor {
         };
         let mut list = v_flex().absolute().w_full().top(px(-self.scroll));
         let lanes = layout::lanes(&self.model.sequence, &self.rows);
+        let empty = lanes.is_empty() && self.rows.filter.is_empty();
         for (index, lane) in lanes.into_iter().enumerate() {
             let row = lane.row;
             let element = h_flex()
@@ -660,7 +661,6 @@ impl SequencerEditor {
             });
             list = list.children(child);
         }
-        let empty = self.rows.is_empty();
         v_flex()
             .id("seq-names")
             .on_mouse_move(cx.listener(Self::mouse_move))
