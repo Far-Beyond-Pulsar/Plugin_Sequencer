@@ -660,7 +660,7 @@ impl SequencerEditor {
             });
             list = list.children(child);
         }
-        let empty = self.model.sequence.bindings.is_empty();
+        let empty = self.rows.is_empty();
         v_flex()
             .id("seq-names")
             .on_mouse_move(cx.listener(Self::mouse_move))
