@@ -13,6 +13,7 @@ mod curve;
 mod dissolve;
 mod edit;
 mod eval;
+mod files;
 mod folders;
 mod migrate;
 mod nest;
