@@ -7,6 +7,8 @@ license = "MPL-2.0"
 description = "The .sequence asset (pulsar.sequencer): tracks, bindings, camera cuts, evaluation and edits"
 
 [dependencies]
+# The keys of a track and the curve between them.
+pulsar_keyframes = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

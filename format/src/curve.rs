@@ -1,163 +1,41 @@
-//! Key tangents: how a curve enters and leaves a key, and the edits of them.
-//!
-//! A segment takes its shape from the key it leaves ([`Interp`]): held,
-//! straight, eased, or a cubic. A cubic uses the leaving tangent of its first
-//! key and the arriving one of its second. [`Interp::Auto`] works them out from
-//! the neighbours; [`Interp::User`] and [`Interp::Break`] keep the ones set
-//! here, one slope a channel, in value units a second. User keeps the two sides
-//! of a key in one line, Break lets them differ.
+//! The shape of a sequence's keys: [`pulsar_keyframes`] on its tracks.
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
+use pulsar_keyframes::Side;
 
-use crate::{Id, Interp, Key, Sequence, TrackData, TICKS_PER_SECOND};
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Tangents {
-    /// The slope arriving at the key, a channel each.
-    pub arrive: Vec<f64>,
-    /// The slope leaving it.
-    pub leave: Vec<f64>,
-}
-
-impl Tangents {
-    /// The slopes after the sequence's time was scaled so that what took a
-    /// second takes `1 / rate` seconds.
-    pub(crate) fn rated(&mut self, rate: f64) {
-        for slope in self.arrive.iter_mut().chain(&mut self.leave) {
-            *slope *= rate;
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Arrive,
-    Leave,
-}
-
-impl Interp {
-    /// Whether the key keeps the tangents set on it.
-    pub fn keeps_tangents(self) -> bool {
-        matches!(self, Self::User | Self::Break)
-    }
-}
-
-/// The Catmull-Rom slope of channel `c` at key `j`, a second; flat at the ends.
-fn auto_slope(keys: &[Key], j: usize, c: usize) -> f64 {
-    if j == 0 || j + 1 >= keys.len() {
-        return 0.0;
-    }
-    let (p, n) = (&keys[j - 1], &keys[j + 1]);
-    match (p.value.channels().get(c), n.value.channels().get(c)) {
-        (Some(p0), Some(n0)) if n.t > p.t => {
-            (n0 - p0) / (n.t - p.t) as f64 * TICKS_PER_SECOND as f64
-        }
-        _ => 0.0,
-    }
-}
-
-/// The slope of channel `c` on `side` of key `j`, a second, as the curve uses
-/// it: the key's own when it keeps one, else worked out from its neighbours.
-pub fn slope_at(keys: &[Key], j: usize, c: usize, side: Side) -> f64 {
-    let key = &keys[j];
-    let kept = key
-        .tangents
-        .as_ref()
-        .filter(|_| key.interp.keeps_tangents())
-        .and_then(|t| match side {
-            Side::Arrive => t.arrive.get(c),
-            Side::Leave => t.leave.get(c),
-        });
-    kept.copied().unwrap_or_else(|| auto_slope(keys, j, c))
-}
-
-/// The tangents key `j` of `keys` has now, every channel.
-fn tangents_of(keys: &[Key], j: usize) -> Tangents {
-    let channels = keys[j].value.channels().len();
-    let side = |side| (0..channels).map(|c| slope_at(keys, j, c, side)).collect();
-    Tangents {
-        arrive: side(Side::Arrive),
-        leave: side(Side::Leave),
-    }
-}
+use crate::{Id, Interp, Sequence, TrackData};
 
 impl Sequence {
-    /// Give the property keys in `ids` the shape `interp`. A key that starts to
-    /// keep tangents starts with the ones it had, so nothing jumps; one that
-    /// becomes User again has its two sides brought into line; one that stops
-    /// keeping them drops them. Keys that hold no numbers only step.
+    /// [`pulsar_keyframes::set_interp`] on the property keys in `ids`; locked
+    /// tracks keep theirs.
     pub fn set_interp(&mut self, ids: &BTreeSet<Id>, interp: Interp) {
         for track in self.tracks.iter_mut().filter(|t| !t.locked) {
-            let TrackData::Property { keys, .. } = &mut track.data else {
-                continue;
-            };
-            // All read before any changes: an auto slope depends on neighbours.
-            let seeded: Vec<(usize, Option<Tangents>)> = keys
-                .iter()
-                .enumerate()
-                .filter(|(_, k)| ids.contains(&k.id))
-                .map(|(i, k)| {
-                    let tangents = (interp.keeps_tangents() && !k.value.channels().is_empty())
-                        .then(|| {
-                            let mut t = tangents_of(keys, i);
-                            if interp == Interp::User {
-                                t.arrive = t.leave.clone();
-                            }
-                            t
-                        });
-                    (i, tangents)
-                })
-                .collect();
-            for (i, tangents) in seeded {
-                keys[i].interp = interp;
-                keys[i].tangents = tangents.map(Box::new);
+            if let TrackData::Property { keys, .. } = &mut track.data {
+                pulsar_keyframes::set_interp(keys, ids, interp);
             }
         }
     }
 
-    /// Set the slope of channel `channel` on `side` of property key `id`, a
-    /// second. An Auto (or other) key becomes a User one, which keeps both
-    /// sides in one line; a Break key changes only the side named. Returns
-    /// whether there was such a key and channel.
+    /// [`pulsar_keyframes::set_tangent`] on property key `id`; `false` on a
+    /// locked track too.
     pub fn set_tangent(&mut self, id: Id, channel: usize, side: Side, slope: f64) -> bool {
-        if !slope.is_finite() {
-            return false;
-        }
-        for track in self.tracks.iter_mut().filter(|t| !t.locked) {
-            let TrackData::Property { keys, .. } = &mut track.data else {
-                continue;
-            };
-            let Some(i) = keys.iter().position(|k| k.id == id) else {
-                continue;
-            };
-            if channel >= keys[i].value.channels().len() {
-                return false;
-            }
-            let mut tangents = tangents_of(keys, i);
-            let broken = keys[i].interp == Interp::Break;
-            if !broken {
-                keys[i].interp = Interp::User;
-            }
-            if !broken || side == Side::Arrive {
-                tangents.arrive[channel] = slope;
-            }
-            if !broken || side == Side::Leave {
-                tangents.leave[channel] = slope;
-            }
-            keys[i].tangents = Some(Box::new(tangents));
-            return true;
-        }
-        false
+        self.tracks
+            .iter_mut()
+            .filter(|t| !t.locked)
+            .any(|track| match &mut track.data {
+                TrackData::Property { keys, .. } => {
+                    pulsar_keyframes::set_tangent(keys, id, channel, side, slope)
+                }
+                _ => false,
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{evaluate, Target, Value};
+    use crate::{evaluate, Key, Target, Value, TICKS_PER_SECOND};
 
     fn ramp() -> (Sequence, Id, Vec<Id>) {
         let mut s = Sequence::new("s");
