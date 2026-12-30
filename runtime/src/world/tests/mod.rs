@@ -2,9 +2,9 @@
 //! plugin gate reads as test code: a registration of a test's own is none of the plugin's.
 
 use engine_class_derive::{engine_class, register_world_component};
-use pulsar_scene_model::attachments::NewInstance;
 use pulsar_scene_model::SpawnObject;
-use pulsar_world_registry::{attach_component, ComponentPayload};
+use pulsar_scene_model::attachments::NewInstance;
+use pulsar_world_registry::{ComponentPayload, attach_component};
 
 use super::*;
 
