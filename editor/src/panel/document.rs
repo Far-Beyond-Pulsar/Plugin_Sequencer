@@ -39,7 +39,7 @@ impl SequencerEditor {
         cx.in_task(
             task("Save sequence"),
             move |_| {
-                engine_fs::virtual_fs::write_file(&path, json.as_bytes())
+                engine_fs::virtual_fs::save_file(&path, json.as_bytes())
                     .map_err(|e| format!("{e:#}"))
             },
             |editor: &mut Self, result, cx| {
