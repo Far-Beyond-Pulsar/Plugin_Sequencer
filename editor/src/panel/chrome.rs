@@ -8,6 +8,7 @@ use ui::button::{Button, ButtonVariants as _};
 use ui::popup_menu::PopupMenuExt as _;
 use ui::PixelsExt as _;
 use ui::{h_flex, v_flex, ActiveTheme, Disableable as _, IconName, Selectable as _, Sizable as _};
+use ui_common::{chrome, tokens};
 
 use super::{binding_color, dock, SequencerEditor, SECOND};
 use crate::level;
@@ -17,16 +18,8 @@ const TILE_WIDTH: f32 = 148.0;
 type Flag = (&'static str, bool, fn(&mut Sequence));
 
 fn heading(text: &'static str, note: String, cx: &App) -> Div {
-    h_flex()
-        .h(px(28.))
-        .w_full()
-        .flex_shrink_0()
-        .px_2()
+    chrome::header(cx)
         .gap_2()
-        .items_center()
-        .bg(cx.theme().secondary)
-        .border_b_1()
-        .border_color(cx.theme().border)
         .text_xs()
         .child(div().font_weight(FontWeight::SEMIBOLD).child(text))
         .child(
@@ -39,7 +32,7 @@ fn heading(text: &'static str, note: String, cx: &App) -> Div {
 }
 
 fn divider(cx: &App) -> Div {
-    div().w(px(1.)).h(px(18.)).mx_1().bg(cx.theme().border)
+    chrome::divider(cx).mx_1()
 }
 
 impl SequencerEditor {
@@ -210,16 +203,9 @@ impl SequencerEditor {
         } else {
             IconName::Play
         };
-        h_flex()
-            .w_full()
-            .h(px(38.))
-            .px_2()
-            .gap(px(2.))
-            .items_center()
-            .flex_shrink_0()
+        chrome::toolbar(cx)
+            .gap_0p5()
             .overflow_hidden()
-            .border_b_1()
-            .border_color(theme.border)
             .child(self.level_button(cx))
             .child(divider(cx))
             .child(self.command(
@@ -297,10 +283,11 @@ impl SequencerEditor {
                     .flex()
                     .items_center()
                     .flex_shrink_0()
-                    .rounded(px(6.))
+                    .rounded(theme.radius)
                     .bg(theme.secondary)
                     .border_1()
                     .border_color(theme.border)
+                    .font_family(tokens::MONO)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_base()
                     .child(timecode),
@@ -577,7 +564,7 @@ impl SequencerEditor {
                             .rounded(px(3.))
                             .bg(binding_color(&self.model.sequence, camera))
                             .text_xs()
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(black())
                             .child(format!("{}", index + 1)),
                     )
@@ -786,15 +773,8 @@ impl SequencerEditor {
     pub(super) fn status_bar(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let sequence = &self.model.sequence;
-        h_flex()
-            .w_full()
-            .h(px(22.))
-            .px_2()
+        chrome::status_bar(cx)
             .gap_3()
-            .items_center()
-            .flex_shrink_0()
-            .border_t_1()
-            .border_color(theme.border)
             .text_xs()
             .text_color(theme.muted_foreground)
             .child("Space play · 1-9 cut to camera · wheel zoom")

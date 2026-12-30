@@ -196,6 +196,7 @@ impl SequencerEditor {
             } else {
                 IconName::NavArrowDown
             })
+            .tooltip(if collapsed { "Unfold" } else { "Fold" })
             .ghost()
             .xsmall()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -360,7 +361,7 @@ impl SequencerEditor {
             fields = fields.child(
                 div()
                     .id(("seq-value", (track as usize) * 4 + channel))
-                    .px(px(2.))
+                    .px_0p5()
                     .rounded(px(3.))
                     .text_color(color)
                     .cursor_ew_resize()
@@ -617,7 +618,7 @@ impl SequencerEditor {
                 .id(("seq-row", index))
                 .h(px(lane.height))
                 .w_full()
-                .pl(px(4. + f32::from(lane.depth) * 14.))
+                .pl(rems(0.25 + f32::from(lane.depth)))
                 .pr_1()
                 .gap_1()
                 .flex_shrink_0()
