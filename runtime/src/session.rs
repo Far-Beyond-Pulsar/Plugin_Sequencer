@@ -2,7 +2,7 @@
 //! advances it each frame and the calls that reach it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 
 use pulsar_findings::{Category, Finding, Severity};
@@ -60,11 +60,22 @@ pub fn with_playback<R>(world: &mut World, f: impl FnOnce(&mut Playback) -> R) -
     f(&mut playback)
 }
 
-/// Read the sequence file at project path `path`.
+/// Read the sequence file at `path` in the project or in its `assets` folder,
+/// where a packaged game has what a script or another sequence names.
 pub fn read(path: &str) -> Result<Sequence, String> {
     let root = engine_state::get_project_path().ok_or("no project is open")?;
-    let bytes = engine_fs::virtual_fs::read_file(&PathBuf::from(root).join(path))
-        .map_err(|error| format!("{error:#}"))?;
+    read_in(Path::new(&root), path)
+}
+
+fn read_in(root: &Path, path: &str) -> Result<Sequence, String> {
+    let mut file = root.join(path);
+    if !engine_fs::virtual_fs::is_file(&file) {
+        let asset = root.join("assets").join(path);
+        if engine_fs::virtual_fs::is_file(&asset) {
+            file = asset;
+        }
+    }
+    let bytes = engine_fs::virtual_fs::read_file(&file).map_err(|error| format!("{error:#}"))?;
     Sequence::from_json(&bytes)
 }
 
@@ -391,6 +402,26 @@ mod tests {
         advance(world, 5.0);
         assert_eq!(x(world), 0.0, "restored");
         assert!(world.get::<ViewOverride>(cube).is_none());
+    }
+
+    #[test]
+    fn a_sequence_is_found_in_the_project_and_in_its_assets_folder() {
+        use engine_fs::virtual_fs;
+        let project = std::env::temp_dir().join(format!("sequence_read_{}", std::process::id()));
+        let write = |path: &str, name: &str| {
+            let file = project.join(path);
+            let json = Sequence::new(name).to_json().unwrap();
+            virtual_fs::create_dir_all(file.parent().unwrap()).unwrap();
+            virtual_fs::write_file(&file, json.as_bytes()).unwrap();
+        };
+        write("assets/cinematics/a.sequence", "shipped");
+        let name = |path: &str| read_in(&project, path).map(|sequence| sequence.name);
+        assert_eq!(name("cinematics/a.sequence").unwrap(), "shipped");
+        assert_eq!(name("assets/cinematics/a.sequence").unwrap(), "shipped");
+        write("cinematics/a.sequence", "authored");
+        assert_eq!(name("cinematics/a.sequence").unwrap(), "authored");
+        assert!(name("cinematics/gone.sequence").is_err());
+        virtual_fs::delete_path(&project).unwrap();
     }
 
     #[test]
