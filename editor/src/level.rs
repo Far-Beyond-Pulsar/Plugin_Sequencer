@@ -11,7 +11,6 @@ use engine_backend::scene::hierarchy_transform::{parent_matrix, to_matrix};
 use engine_backend::scene::SharedScene;
 use engine_backend::subsystems::render::EditorCameraState;
 use parking_lot::Mutex;
-use pulsar_reflection::REGISTRY;
 use pulsar_scene_model::{attachments, Name, Parent, SceneWorldExt, Transform};
 use pulsar_scenedb::{Entity, World};
 use sequencer_format::{
@@ -20,7 +19,7 @@ use sequencer_format::{
 use sequencer_runtime::director::SpawnState;
 use sequencer_runtime::director::{PropertyRef, Stage};
 use sequencer_runtime::staging::Staging;
-use sequencer_runtime::world::{PropertyCache, WorldStage};
+use sequencer_runtime::world::{event_methods, PropertyCache, WorldStage};
 use ui_level_editor::ai_sessions::open_editors;
 use ui_level_editor::extend::SharedState;
 
@@ -308,14 +307,10 @@ pub fn addable(world: &mut World, id: &str) -> Vec<Addable> {
                 });
             }
         }
-        for method in REGISTRY.get_methods(&class).unwrap_or_default() {
-            if method.params.is_empty() && method.return_type.is_none() {
-                out.push(Addable::Event {
-                    component: class.clone(),
-                    method: method.name.to_owned(),
-                });
-            }
-        }
+        out.extend(event_methods(&class).map(|method| Addable::Event {
+            component: class.clone(),
+            method: method.info().name.to_owned(),
+        }));
     }
     out
 }
