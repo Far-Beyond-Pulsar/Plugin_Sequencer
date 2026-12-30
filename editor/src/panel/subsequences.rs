@@ -12,7 +12,7 @@ use ui::popup_menu::{PopupMenu, PopupMenuExt as _};
 use ui::{h_flex, ActiveTheme, IconName, Selectable as _, Sizable as _};
 use ui_common::in_task::InTask as _;
 use ui_common::{AssetPickedEvent, AssetPicker, AssetQuery};
-use ui_core::actions::OpenFile;
+use plugin_editor_api::actions::OpenFile;
 
 use super::{task, Drag, SequencerEditor};
 use crate::layout::{self, Row, SubClip, SubPart, HEAD_HEIGHT};
