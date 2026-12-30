@@ -1,0 +1,23 @@
+# Sequencer rows of the SceneDB closure ledger (Pulsar-Native#2312).
+
+[[class]]
+name = "SequencePlayerComponent"
+category = "Cinematics"
+world_registered = true
+own_gpu_columns = false
+owner = "sequencer_runtime"
+disposition = "non-render: which sequence an object plays and its roles. Nothing on the GPU reads it"
+target_contract = "docs/public/docs/engine-dev/scene-data/ecs.md"
+test = "plugins/vendor/sequencer/runtime/src/session.rs (a_player_that_has_played_stays_played_through_its_saved_form, a_players_roles_name_objects_and_are_saved_with_it)"
+status = "verified"
+
+[[class]]
+name = "SequenceStateComponent"
+category = "Cinematics"
+world_registered = true
+own_gpu_columns = false
+owner = "sequencer_runtime"
+disposition = "non-render: what a saved game knows of the sequences that were playing; made before a save and removed after it, no level has one"
+target_contract = "docs/public/docs/engine-dev/scene-data/ecs.md"
+test = "plugins/vendor/sequencer/runtime/src/director/saved.rs (a_saved_play_resumes_where_it_was_without_starting_again)"
+status = "verified"
