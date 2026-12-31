@@ -61,7 +61,7 @@ impl SequencerEditor {
     /// Read the queue the first time it is wanted, and redraw when the render
     /// moves on. Called by the editor's clock.
     pub(super) fn tick_render(&mut self, cx: &mut Context<Self>) {
-        let revision = render::revision();
+        let revision = render::RENDERS.revision();
         if std::mem::replace(&mut self.render.seen, revision) != revision {
             cx.notify();
         }
@@ -345,7 +345,7 @@ impl SequencerEditor {
     }
 
     pub(super) fn render_queue(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let status = render::status();
+        let status = render::RENDERS.status();
         let (rows, problem) = match self.queue() {
             Ok(queue) => {
                 let entries = queue.entries.clone();
@@ -409,7 +409,7 @@ impl SequencerEditor {
                             "Stop the render; finished frames are kept",
                             cx,
                             |_, _| {
-                                render::cancel();
+                                render::RENDERS.cancel();
                             },
                         )
                         .disabled(!status.running),
