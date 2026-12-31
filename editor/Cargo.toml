@@ -18,7 +18,6 @@ editor_task_queue = { workspace = true }
 ui_common = { workspace = true }
 # The render queue: the job file, the process it starts and its progress.
 pulsar_movie = { workspace = true }
-pulsar_project = { workspace = true }
 ui_build = { workspace = true }
 # Path-traced renders name the tracer's debug view and its work a frame.
 helio-pass-reference = { workspace = true }
