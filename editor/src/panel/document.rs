@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::*;
 use ui_common::in_task::InTask as _;
 use ui_common::{AssetPickedEvent, AssetPicker, AssetQuery};
-use ui_core::actions::OpenFile;
+use plugin_editor_api::actions::OpenFile;
 
 use super::{task, SequencerEditor};
 use crate::model;

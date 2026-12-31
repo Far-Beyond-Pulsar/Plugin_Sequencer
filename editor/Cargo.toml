@@ -30,7 +30,6 @@ image = { workspace = true }
 smallvec = { workspace = true }
 engine_fs = { workspace = true }
 engine_state = { workspace = true }
-ui_core = { workspace = true }
 ui_keybindings = { workspace = true }
 pulsar_install_layout = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
