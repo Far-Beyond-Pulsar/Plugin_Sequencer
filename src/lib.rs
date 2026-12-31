@@ -34,6 +34,18 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
         systems: &[STEP],
         ..ClassSpec::default()
     });
+    // Copied with the objects of its roles, it plays with the copies.
+    p.add(pulsar_world_registry::ObjectReferenceRegistration {
+        origin: p.origin(),
+        class_name: "SequencePlayerComponent",
+        visit: |value, visit| {
+            if let Some(it) = value.downcast_mut::<SequencePlayerComponent>() {
+                for role in &mut it.roles {
+                    visit(&mut role.object);
+                }
+            }
+        },
+    });
     p.add(engine_backend::scene::game_hooks::LevelEndRegistration {
         origin: p.origin(),
         name: "sequencer.level",

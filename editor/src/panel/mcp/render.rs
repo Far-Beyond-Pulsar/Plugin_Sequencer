@@ -74,7 +74,7 @@ pub(super) fn apply_fields(entry: &mut RenderEntry, args: &Json) -> Result<(), S
 }
 
 fn status_json() -> Json {
-    let status = runner::status();
+    let status = runner::RENDERS.status();
     json!({
         "running": status.running,
         "entry": status.entry,
@@ -122,7 +122,7 @@ pub(super) fn render(
             json!({ "entries": editor.queue()?.entries.len() })
         }
         "start" => json!({ "rendering": editor.start_render()? }),
-        "cancel" => json!({ "cancelling": runner::cancel() }),
+        "cancel" => json!({ "cancelling": runner::RENDERS.cancel() }),
         "status" => status_json(),
         other => return Err(unknown(other)),
     })

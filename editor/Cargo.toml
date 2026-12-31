@@ -19,7 +19,6 @@ ui_common = { workspace = true }
 # The render queue: the job file, the process it starts and its progress.
 pulsar_movie = { workspace = true }
 pulsar_project = { workspace = true }
-pulsar_content = { workspace = true }
 ui_build = { workspace = true }
 # Path-traced renders name the tracer's debug view and its work a frame.
 helio-pass-reference = { workspace = true }
@@ -31,7 +30,6 @@ image = { workspace = true }
 smallvec = { workspace = true }
 engine_fs = { workspace = true }
 engine_state = { workspace = true }
-ui_core = { workspace = true }
 ui_keybindings = { workspace = true }
 pulsar_install_layout = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
