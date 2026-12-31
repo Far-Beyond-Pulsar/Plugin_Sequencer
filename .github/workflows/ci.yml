@@ -14,6 +14,6 @@ permissions:
 
 jobs:
   ci:
-    uses: Far-Beyond-Pulsar/Pulsar-Native/.github/workflows/plugin-ci.yml@ci/shared-plugin-ci
+    uses: Far-Beyond-Pulsar/Pulsar-Native/.github/workflows/plugin-ci.yml@main
     with:
       plugin_dir: plugins/vendor/sequencer
