@@ -380,7 +380,7 @@ impl Render for SequencerEditor {
                         .bg(cx.theme().background)
                         .border_1()
                         .border_color(cx.theme().border)
-                        .rounded(px(6.))
+                        .rounded(cx.theme().radius)
                         .child(picker),
                 )
             })
