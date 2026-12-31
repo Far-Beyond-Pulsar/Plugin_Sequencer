@@ -76,6 +76,10 @@ fn mailbox(engine: &Arc<Mutex<GpuRenderer>>) -> Option<HelioEditorMailbox> {
 
 struct Program {
     scene: SharedScene,
+    #[expect(
+        dead_code,
+        reason = "keeps the renderer alive while the monitor shows it"
+    )]
     engine: Arc<Mutex<GpuRenderer>>,
     mailbox: HelioEditorMailbox,
     runtime: RuntimeHandle,
