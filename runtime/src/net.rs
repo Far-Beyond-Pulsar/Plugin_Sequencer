@@ -170,10 +170,9 @@ pub fn news(world: &World, anew: bool, say: &mut dyn FnMut(u64, Vec<u8>)) {
             .plays
             .get(&id)
             .is_none_or(|(old, _)| differs(old, &told))
+            && send(id, &told, say)
         {
-            if send(id, &told, say) {
-                said.plays.insert(id, (told, clock));
-            }
+            said.plays.insert(id, (told, clock));
         }
     }
     let over: Vec<PlayId> = said
