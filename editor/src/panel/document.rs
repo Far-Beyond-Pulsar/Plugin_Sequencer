@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::*;
+use plugin_editor_api::actions::OpenFile;
 use ui_common::in_task::InTask as _;
 use ui_common::{AssetPickedEvent, AssetPicker, AssetQuery};
-use plugin_editor_api::actions::OpenFile;
 
 use super::{task, SequencerEditor};
 use crate::model;

@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::*;
+use plugin_editor_api::actions::OpenFile;
 use sequencer_format::{next_take_path, Id, Sequence, SubSequence, Tick, TICKS_PER_SECOND};
 use ui::button::{Button, ButtonVariants as _};
 use ui::popup_menu::{PopupMenu, PopupMenuExt as _};
 use ui::{h_flex, ActiveTheme, IconName, Selectable as _, Sizable as _};
 use ui_common::in_task::InTask as _;
 use ui_common::{AssetPickedEvent, AssetPicker, AssetQuery};
-use plugin_editor_api::actions::OpenFile;
 
 use super::{task, Drag, SequencerEditor};
 use crate::layout::{self, Row, SubClip, SubPart, HEAD_HEIGHT};
