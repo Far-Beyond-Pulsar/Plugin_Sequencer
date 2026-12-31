@@ -56,6 +56,13 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
         create: sequencer_runtime::movie::SequenceDriver::create,
     });
 
+    // A level's sequences ship with it, and what they play with them.
+    p.add(pulsar_content::PathFileReader {
+        origin: p.origin(),
+        extension: sequencer_format::EXTENSION,
+        needs: sequencer_format::Sequence::files_in,
+    });
+
     // Saved in the middle of a cutscene, a game resumes it.
     p.components()
         .class::<SequenceStateComponent>(ClassSpec::default());

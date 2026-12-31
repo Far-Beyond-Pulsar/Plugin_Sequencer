@@ -31,6 +31,8 @@ engine_backend = { path = "../../../crates/core/engine_backend", default-feature
 pulsar_world_registry = { workspace = true }
 pulsar_script_vm = { workspace = true }
 pulsar_movie = { workspace = true }
+# Which files a build ships with a level that plays a sequence.
+pulsar_content = { workspace = true }
 inventory = { workspace = true }
 
 [lints]

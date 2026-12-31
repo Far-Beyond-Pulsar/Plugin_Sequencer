@@ -13,6 +13,7 @@ mod curve;
 mod dissolve;
 mod edit;
 mod eval;
+mod files;
 mod folders;
 mod migrate;
 mod nest;
@@ -22,7 +23,6 @@ mod record;
 mod retime;
 mod spawned;
 mod subsequence;
-mod value;
 mod world_tracks;
 
 use serde::{Deserialize, Serialize};
@@ -33,29 +33,25 @@ pub use clipboard::{
     Clip, ClipObject, ClipShot, ClipTrack, Onto, Pasted, Picked, CLIP_KIND, CLIP_VERSION,
 };
 pub use clips::{wrap_loop, ActiveClip, SubtitleClip, TimelineClip, SAFE_AREA};
-pub use curve::{slope_at, Side, Tangents};
-pub use eval::{evaluate, PropertyValue};
+pub use eval::PropertyValue;
 pub use folders::{Folder, FOLDER_COLORS};
 pub use nest::MAX_DEPTH;
 pub use pose::{Posed, Values};
+use pulsar_keyframes::nearest_frame;
+pub use pulsar_keyframes::{
+    evaluate, seconds_to_ticks, slope_at, ticks_to_seconds, Id, Interp, Key, Side, Tangents, Tick,
+    Value, TICKS_PER_SECOND,
+};
 pub use queue::{Quality, RenderEntry, RenderQueue, QUEUE_EXTENSION};
 pub use record::{reduce, unwrap_degrees};
 pub use spawned::Spawnable;
 pub use subsequence::{next_take_path, SubSequence, RATE_RANGE};
-pub use value::Value;
 pub use world_tracks::{
     dilation_of, fade_of, Fade, WorldTrack, DILATION_RANGE, WORLD, WORLD_BINDING,
 };
 
 pub const EXTENSION: &str = "sequence";
 pub const VERSION: u32 = 2;
-/// Divisible by 24, 25, 30, 48, 50, 60, 100 and 120 frames a second.
-pub const TICKS_PER_SECOND: i64 = 48_000;
-
-/// A time or length in ticks.
-pub type Tick = i64;
-/// Identifies a binding, track, key, shot or marker within one sequence.
-pub type Id = u32;
 
 /// The component name that means the object's own transform.
 pub const TRANSFORM: &str = "Transform";
@@ -200,34 +196,6 @@ pub enum TrackData {
     },
     /// Lines on screen.
     Subtitles(Vec<SubtitleClip>),
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Interp {
-    Step,
-    Linear,
-    /// Smooth through the key.
-    #[default]
-    Auto,
-    /// Flat tangents.
-    Ease,
-    /// A cubic with tangents set by hand, both sides in one line.
-    User,
-    /// A cubic with tangents set by hand, each side its own.
-    Break,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Key {
-    pub id: Id,
-    pub t: Tick,
-    pub value: Value,
-    /// Shape of the segment leaving this key.
-    #[serde(default)]
-    pub interp: Interp,
-    /// The tangents of a [`Interp::User`] or [`Interp::Break`] key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tangents: Option<Box<Tangents>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -408,19 +376,6 @@ impl Sequence {
     pub fn shot_end(&self, index: usize) -> Tick {
         self.shots.get(index + 1).map_or(self.duration, |s| s.start)
     }
-}
-
-/// `t` on the grid of frames `frame` ticks long.
-fn nearest_frame(t: Tick, frame: Tick) -> Tick {
-    (t + frame / 2).div_euclid(frame) * frame
-}
-
-pub fn seconds_to_ticks(seconds: f64) -> Tick {
-    (seconds * TICKS_PER_SECOND as f64).round() as Tick
-}
-
-pub fn ticks_to_seconds(ticks: Tick) -> f64 {
-    ticks as f64 / TICKS_PER_SECOND as f64
 }
 
 #[cfg(test)]

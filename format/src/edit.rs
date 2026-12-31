@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Id, Interp, Key, Marker, Sequence, Shot, Target, Tick, Track, TrackData, Value};
+use crate::{Id, Marker, Sequence, Shot, Target, Tick, Track, TrackData, Value};
 
 impl Sequence {
     pub fn add_binding(&mut self, name: impl Into<String>, target: Target) -> Id {
@@ -110,31 +110,9 @@ impl Sequence {
         let TrackData::Property { keys, .. } = &mut track.data else {
             return None;
         };
-        let interp = if value.channels().is_empty() {
-            Interp::Step
-        } else {
-            Interp::Auto
-        };
-        match keys.binary_search_by_key(&t, |k| k.t) {
-            Ok(i) => {
-                keys[i].value = value;
-                Some(keys[i].id)
-            }
-            Err(i) => {
-                keys.insert(
-                    i,
-                    Key {
-                        id: new_id,
-                        t,
-                        value,
-                        interp,
-                        tangents: None,
-                    },
-                );
-                self.alloc_id();
-                Some(new_id)
-            }
-        }
+        let id = pulsar_keyframes::set_key(keys, new_id, t, value);
+        self.next_id = self.next_id.max(id);
+        Some(id)
     }
 
     /// Move the keys and events in `ids` by `delta`, clamped to the sequence.
@@ -144,21 +122,7 @@ impl Sequence {
         for track in self.tracks.iter_mut().filter(|t| !t.locked) {
             match &mut track.data {
                 TrackData::Property { keys, .. } => {
-                    let mut moved = Vec::new();
-                    keys.retain(|k| {
-                        let selected = ids.contains(&k.id);
-                        if selected {
-                            moved.push(k.clone());
-                        }
-                        !selected
-                    });
-                    for mut key in moved {
-                        key.t = (key.t + delta).clamp(0, duration);
-                        match keys.binary_search_by_key(&key.t, |k| k.t) {
-                            Ok(i) => keys[i] = key,
-                            Err(i) => keys.insert(i, key),
-                        }
-                    }
+                    pulsar_keyframes::move_keys(keys, ids, delta, duration);
                 }
                 TrackData::Events(events) => {
                     for event in events.iter_mut().filter(|e| ids.contains(&e.id)) {

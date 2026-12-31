@@ -1162,7 +1162,7 @@ fn create(args: &Json) -> Result<Json, String> {
         .and_then(|n| n.to_str())
         .unwrap_or("Sequence");
     let json = Sequence::new(name).to_json()?;
-    engine_fs::virtual_fs::write_file(&file, json.as_bytes()).map_err(|e| format!("{e:#}"))?;
+    engine_fs::virtual_fs::save_file(&file, json.as_bytes()).map_err(|e| format!("{e:#}"))?;
     Ok(json!({ "created": path, "next": "editor_open_file" }))
 }
 

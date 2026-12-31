@@ -383,7 +383,7 @@ fn write_take(
             empty.to_json()?
         }
     };
-    engine_fs::virtual_fs::write_file(&on_disk(&path)?, json.as_bytes())
+    engine_fs::virtual_fs::save_file(&on_disk(&path)?, json.as_bytes())
         .map_err(|e| format!("{e:#}"))?;
     Ok(path)
 }
