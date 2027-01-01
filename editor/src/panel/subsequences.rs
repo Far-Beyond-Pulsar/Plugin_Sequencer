@@ -2,6 +2,7 @@
 //! opening it, and its takes.
 
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -214,10 +215,18 @@ impl SequencerEditor {
     }
 
     /// Write a new take file beside the one playing and switch to it. Undoing
-    /// takes it off the clip; the file stays.
-    pub(super) fn new_take(&mut self, id: Id, from: NewTake, cx: &mut Context<Self>) {
+    /// takes it off the clip; the file stays. The file is written off the UI
+    /// thread: the receiver hears the take's path once its undo step is in the
+    /// history, or why there is none.
+    pub(super) fn new_take(
+        &mut self,
+        id: Id,
+        from: NewTake,
+        cx: &mut Context<Self>,
+    ) -> Receiver<Result<String, String>> {
+        let (done, landed) = std::sync::mpsc::channel();
         let Some(sub) = self.model.sequence.subsequence(id).cloned() else {
-            return;
+            return landed;
         };
         let level = self.model.sequence.level.clone();
         let fps = self.model.sequence.fps;
@@ -225,17 +234,24 @@ impl SequencerEditor {
             task("New take"),
             move |_| write_take(&sub, from, level, fps),
             move |editor: &mut Self, written: Result<String, String>, cx| {
-                match written {
-                    Ok(path) => {
-                        editor.model.edit(|s| s.add_take(id, path));
-                        editor.stale_nested = true;
+                let added = written.and_then(|path| {
+                    editor.model.edit(|s| s.add_take(id, path.clone()));
+                    editor.stale_nested = true;
+                    match editor.model.sequence.subsequence(id) {
+                        Some(sub) if sub.path == path => Ok(path),
+                        _ => Err(format!("the sub-sequence is gone; {path} was written")),
                     }
-                    Err(error) => editor.model.status = format!("No new take: {error}"),
+                });
+                if let Err(error) = &added {
+                    editor.model.status = format!("No new take: {error}");
                 }
+                // Only a tool call waits for it.
+                _ = done.send(added);
                 cx.notify();
             },
         )
         .detach();
+        landed
     }
 
     /// The takes, the take commands and Open, for a clip's row or details.

@@ -73,6 +73,8 @@ pub struct Model {
     history: History<Step>,
     /// The sequence and selection before the edit now being made.
     pending: Option<(Arc<Sequence>, Arc<Selection>)>,
+    /// The open groups ([`Self::begin_group`]).
+    groups: u32,
     /// The sub-sequence files, as last read.
     nested: Nested,
     /// The sequence with those copied in and solo applied, when either
@@ -120,6 +122,7 @@ impl Model {
             dirty: false,
             history: History::with_capacity(UNDO_STEPS),
             pending: None,
+            groups: 0,
             nested: Nested::new(),
             flat: None,
             solo: BTreeSet::new(),
@@ -261,8 +264,11 @@ impl Model {
     }
 
     /// Start an edit made over several steps (a drag); [`Self::commit`] ends
-    /// it as one undo step.
+    /// it as one undo step. Within a group it is part of the group's step.
     pub fn begin(&mut self) {
+        if self.groups > 0 {
+            return;
+        }
         self.commit();
         self.pending = Some((self.sequence.clone(), self.selection.clone()));
     }
@@ -270,6 +276,9 @@ impl Model {
     /// End the edit [`Self::begin`] started. One that changed nothing leaves
     /// the history, redo included, as it was.
     pub fn commit(&mut self) {
+        if self.groups > 0 {
+            return;
+        }
         let Some((before, selection)) = self.pending.take() else {
             return;
         };
@@ -284,44 +293,45 @@ impl Model {
         });
     }
 
+    /// Make every edit until the matching [`Self::end_group`] one undo step.
+    /// Groups nest.
+    pub fn begin_group(&mut self) {
+        self.begin();
+        self.groups += 1;
+    }
+
+    pub fn end_group(&mut self) {
+        self.groups -= 1;
+        self.commit();
+    }
+
     /// One undoable edit.
     pub fn edit(&mut self, edit: impl FnOnce(&mut Sequence)) {
-        self.begin();
-        let sequence = Arc::make_mut(&mut self.sequence);
-        edit(sequence);
-        // The first content fixes the level it was made in.
-        if sequence.level.is_none() && !sequence.is_empty() {
-            sequence.level = level::open_path();
-        }
-        let changed = self
-            .pending
-            .as_ref()
-            .is_some_and(|(before, _)| **before != *self.sequence);
-        if changed {
-            Arc::make_mut(&mut self.selection).retain_existing(&self.sequence);
-            self.changed();
-        }
-        self.commit();
+        self.edit_selecting(|sequence| {
+            edit(sequence);
+            None
+        });
     }
 
     /// One undoable edit that selects what it made.
     pub fn edit_selecting(&mut self, edit: impl FnOnce(&mut Sequence) -> Option<Selection>) {
         self.begin();
+        // In a group the step started before this edit.
+        let before = self.sequence.clone();
         let sequence = Arc::make_mut(&mut self.sequence);
         let made = edit(sequence);
-        if sequence.level.is_none() && !sequence.is_empty() {
-            sequence.level = level::open_path();
-        }
-        let changed = self
-            .pending
-            .as_ref()
-            .is_some_and(|(before, _)| **before != *self.sequence);
-        if changed {
+        if *sequence != *before {
+            // The first content fixes the level it was made in.
+            if sequence.level.is_none() && !sequence.is_empty() {
+                sequence.level = level::open_path();
+            }
             if let Some(made) = made {
                 self.selection = Arc::new(made);
             }
             Arc::make_mut(&mut self.selection).retain_existing(&self.sequence);
             self.changed();
+        } else {
+            self.sequence = before;
         }
         self.commit();
     }
@@ -612,6 +622,38 @@ mod tests {
         model.commit();
         model.undo();
         assert!(Arc::ptr_eq(&model.sequence, &before));
+    }
+
+    #[test]
+    fn a_group_is_one_step_and_groups_nest() {
+        let (mut model, track, _) = keyed();
+        let before = model.sequence.clone();
+        model.begin_group();
+        model.edit(|s| {
+            s.add_marker(0, "a");
+        });
+        model.begin_group();
+        model.edit(|s| s.remove_track(track));
+        model.end_group();
+        // An edit that changes nothing, and a drag, stay part of it.
+        model.edit(|_| {});
+        model.begin();
+        model.commit();
+        model.edit(|s| {
+            s.add_marker(1, "b");
+        });
+        model.end_group();
+        model.undo();
+        assert_eq!(model.sequence, before);
+        model.redo();
+        assert_eq!(model.sequence.markers.len(), 2);
+        assert!(model.sequence.tracks.is_empty());
+        // Afterwards each edit is a step of its own again.
+        model.edit(|s| {
+            s.add_marker(2, "c");
+        });
+        model.undo();
+        assert_eq!(model.sequence.markers.len(), 2);
     }
 
     #[test]
