@@ -1891,7 +1891,7 @@ mod tests {
             sequencer_format::WORLD_BINDING,
             TrackData::Subtitles(Vec::new()),
         );
-        sequence.add_subtitle(lines, "Hello".into(), 0, 1000);
+        sequence.add_subtitle(lines, "Hello", 0, 1000);
         engine_fs::virtual_fs::write_file(&path, sequence.to_json().unwrap().as_bytes()).unwrap();
         let editor =
             cx.update(|cx| cx.new(|cx| SequencerEditor::new(path.clone(), "sequencer_editor", cx)));
