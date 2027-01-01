@@ -3,6 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::*;
+use rust_i18n::t;
 use sequencer_format::{Id, Interp, Sequence, TrackData};
 use ui::button::{Button, ButtonVariants as _};
 use ui::popup_menu::PopupMenuExt as _;
@@ -15,13 +16,13 @@ use crate::level;
 
 const TILE_WIDTH: f32 = 148.0;
 
-type Flag = (&'static str, bool, fn(&mut Sequence));
+type Flag = (std::borrow::Cow<'static, str>, bool, fn(&mut Sequence));
 
-fn heading(text: &'static str, note: String, cx: &App) -> Div {
+fn heading(text: impl Into<gpui::SharedString>, note: String, cx: &App) -> Div {
     chrome::header(cx)
         .gap_2()
         .text_xs()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(text))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(text.into()))
         .child(
             div()
                 .min_w_0()
@@ -39,12 +40,12 @@ impl SequencerEditor {
     pub(super) fn command(
         &self,
         button: Button,
-        tooltip: &'static str,
+        tooltip: impl Into<gpui::SharedString>,
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> Button {
         button
-            .tooltip(tooltip)
+            .tooltip(tooltip.into())
             .ghost()
             .small()
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -59,22 +60,23 @@ impl SequencerEditor {
         let level = self.model.sequence.level.clone();
         let locked = self.model.sequence.level_locked();
         let name = level.as_deref().map_or_else(
-            || "Pick level".to_owned(),
+            || t!("Toolbar.PickLevel").to_owned(),
             |path| {
                 path.rsplit('/')
                     .next()
                     .unwrap_or(path)
                     .trim_end_matches(".level")
                     .to_owned()
+                    .into()
             },
         );
         Button::new("seq-level")
             .label(name)
             .when(!locked, |b| b.dropdown_caret(true))
             .tooltip(if locked {
-                "The sequence has content, so its level is fixed. Click to open it."
+                t!("Toolbar.LevelLockedTip")
             } else {
-                "The level this sequence is for. Fixed once it has content."
+                t!("Toolbar.LevelTip")
             })
             .ghost()
             .small()
@@ -110,7 +112,7 @@ impl SequencerEditor {
                 .child(format!("{level} is not open for editing."))
                 .child(
                     Button::new("seq-open-level")
-                        .label("Open level")
+                        .label(t!("Toolbar.OpenLevel"))
                         .ghost()
                         .xsmall()
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -125,24 +127,26 @@ impl SequencerEditor {
         let entity = cx.entity();
         Button::new("seq-view")
             .icon(IconName::MediaVideo)
-            .label("View")
-            .tooltip("Show a closed panel, or put the layout back")
+            .label(t!("Toolbar.View"))
+            .tooltip(t!("Toolbar.ViewTip"))
             .ghost()
             .small()
             .dropdown_caret(true)
             .popup_menu(move |mut menu, _, _| {
                 for kind in dock::Kind::ALL {
                     let entity = entity.clone();
-                    menu =
-                        menu.menu_handler(format!("Show {}", kind.title()), move |window, cx| {
+                    menu = menu.menu_handler(
+                        t!("Toolbar.Show", panel = kind.title()).to_string(),
+                        move |window, cx| {
                             entity.update(cx, |this, cx| {
                                 this.show_panel(kind, window, cx);
                                 cx.notify();
                             });
-                        });
+                        },
+                    );
                 }
                 let entity = entity.clone();
-                menu.menu_handler("Reset layout", move |_, cx| {
+                menu.menu_handler(t!("Toolbar.ResetLayout"), move |_, cx| {
                     entity.update(cx, |this, cx| {
                         this.reset_layout(cx);
                         cx.notify();
@@ -154,7 +158,8 @@ impl SequencerEditor {
     pub(super) fn toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let icon = |id: &'static str, icon: IconName| Button::new(id).icon(icon);
-        let text = |id: &'static str, label: &'static str| Button::new(id).label(label);
+        let text =
+            |id: &'static str, label: std::borrow::Cow<'static, str>| Button::new(id).label(label);
         let timecode = self.model.sequence.timecode(self.model.time);
         let rate = format!(
             "/ {}  {}fps",
@@ -165,24 +170,26 @@ impl SequencerEditor {
         let settings = self.model.sequence.settings.clone();
         let entity = cx.entity();
         let playback = Button::new("seq-settings")
-            .label("Playback")
-            .tooltip("How the game plays this sequence")
+            .label(t!("Toolbar.Playback"))
+            .tooltip(t!("Toolbar.PlaybackTip"))
             .ghost()
             .small()
             .dropdown_caret(true)
             .popup_menu(move |mut menu, _, _| {
                 let flags: [Flag; 5] = [
-                    ("Layered (does not interrupt)", settings.layered, |s| {
+                    (t!("Playback.Layered"), settings.layered, |s| {
                         s.settings.layered ^= true
                     }),
-                    ("Can be interrupted", settings.interruptible, |s| {
+                    (t!("Playback.Interruptible"), settings.interruptible, |s| {
                         s.settings.interruptible ^= true
                     }),
-                    ("Can be skipped", settings.skippable, |s| {
+                    (t!("Playback.Skippable"), settings.skippable, |s| {
                         s.settings.skippable ^= true
                     }),
-                    ("Loop", settings.looping, |s| s.settings.looping ^= true),
-                    ("Restore values at the end", settings.restore_at_end, |s| {
+                    (t!("Playback.Loop"), settings.looping, |s| {
+                        s.settings.looping ^= true
+                    }),
+                    (t!("Playback.Restore"), settings.restore_at_end, |s| {
                         s.settings.restore_at_end ^= true
                     }),
                 ];
@@ -210,26 +217,26 @@ impl SequencerEditor {
             .child(divider(cx))
             .child(self.command(
                 icon("seq-start", IconName::SkipPrev),
-                "Start (Home)",
+                t!("Toolbar.Start"),
                 cx,
                 |t, _| t.model.seek(0),
             ))
             .child(self.command(
                 icon("seq-prev-cut", IconName::FastArrowLeft),
-                "Previous cut (↑)",
+                t!("Toolbar.PreviousCut"),
                 cx,
                 |t, _| t.jump_cut(false),
             ))
             .child(self.command(
                 icon("seq-back", IconName::NavArrowLeft),
-                "Back a frame (←)",
+                t!("Toolbar.BackFrame"),
                 cx,
                 |t, _| t.model.step(-1),
             ))
             .child(
                 self.command(
                     icon("seq-play", play),
-                    "Play or pause (Space)",
+                    t!("Toolbar.PlayPause"),
                     cx,
                     |t, _| t.toggle_play(),
                 )
@@ -237,26 +244,26 @@ impl SequencerEditor {
             )
             .child(self.command(
                 icon("seq-next", IconName::NavArrowRight),
-                "Forward a frame (→)",
+                t!("Toolbar.ForwardFrame"),
                 cx,
                 |t, _| t.model.step(1),
             ))
             .child(self.command(
                 icon("seq-next-cut", IconName::FastArrowRight),
-                "Next cut (↓)",
+                t!("Toolbar.NextCut"),
                 cx,
                 |t, _| t.jump_cut(true),
             ))
             .child(self.command(
                 icon("seq-end", IconName::SkipNext),
-                "End (End)",
+                t!("Toolbar.End"),
                 cx,
                 |t, _| t.model.seek(t.model.sequence.duration),
             ))
             .child(
                 self.command(
                     icon("seq-loop", IconName::Repeat),
-                    "Loop playback here",
+                    t!("Toolbar.LoopHere"),
                     cx,
                     |t, _| t.model.looping ^= true,
                 )
@@ -264,7 +271,7 @@ impl SequencerEditor {
             )
             .child(self.command(
                 Button::new("seq-speed").label(speed),
-                "Playback speed",
+                t!("Toolbar.Speed"),
                 cx,
                 |t, _| {
                     t.model.speed = match t.model.speed {
@@ -301,14 +308,14 @@ impl SequencerEditor {
                     .child(rate),
             )
             .child(self.command(
-                text("seq-shorter", "−1s"),
-                "Shorten the sequence",
+                text("seq-shorter", "−1s".into()),
+                t!("Toolbar.Shorten"),
                 cx,
                 |t, _| t.resize(-SECOND),
             ))
             .child(self.command(
-                text("seq-longer", "+1s"),
-                "Lengthen the sequence",
+                text("seq-longer", "+1s".into()),
+                t!("Toolbar.Lengthen"),
                 cx,
                 |t, _| t.resize(SECOND),
             ))
@@ -316,7 +323,7 @@ impl SequencerEditor {
             .child(
                 self.command(
                     icon("seq-snap", IconName::Magnet),
-                    "Snap to frames (N)",
+                    t!("Toolbar.Snap"),
                     cx,
                     |t, _| t.model.snap ^= true,
                 )
@@ -324,13 +331,13 @@ impl SequencerEditor {
             )
             .child(self.command(
                 icon("seq-marker", IconName::TriangleFlag),
-                "Add a marker (M)",
+                t!("Toolbar.AddMarker"),
                 cx,
                 |t, _| t.add_marker(),
             ))
             .child(self.command(
                 icon("seq-split", IconName::Cut),
-                "Split the cut at the playhead (S)",
+                t!("Toolbar.SplitCut"),
                 cx,
                 |t, _| t.split_shot(),
             ))
@@ -338,7 +345,7 @@ impl SequencerEditor {
             .child(
                 self.command(
                     icon("seq-undo", IconName::Undo),
-                    "Undo (Ctrl+Z)",
+                    t!("Toolbar.Undo"),
                     cx,
                     |t, _| {
                         t.end_drag();
@@ -350,7 +357,7 @@ impl SequencerEditor {
             .child(
                 self.command(
                     icon("seq-redo", IconName::Redo),
-                    "Redo (Ctrl+Y)",
+                    t!("Toolbar.Redo"),
                     cx,
                     |t, _| {
                         t.end_drag();
@@ -362,8 +369,8 @@ impl SequencerEditor {
             .child(div().flex_1())
             .child(
                 self.command(
-                    text("seq-preview", "Preview"),
-                    "Pose the open level at the playhead (the level keeps its own values)",
+                    text("seq-preview", t!("Toolbar.Preview")),
+                    t!("Toolbar.PreviewTip"),
                     cx,
                     |t, _| t.model.set_previewing(!t.model.previewing),
                 )
@@ -371,8 +378,8 @@ impl SequencerEditor {
             )
             .child(
                 self.command(
-                    text("seq-look", "Look through cuts"),
-                    "Show each cut's camera in the level viewport",
+                    text("seq-look", t!("Toolbar.LookThrough")),
+                    t!("Toolbar.LookThroughTip"),
                     cx,
                     |t, _| t.model.set_looking(!t.model.looking),
                 )
@@ -384,8 +391,8 @@ impl SequencerEditor {
             .child(
                 Button::new("seq-object")
                     .icon(IconName::Plus)
-                    .label("Object")
-                    .tooltip("Add an object of the level")
+                    .label(t!("Toolbar.Object"))
+                    .tooltip(t!("Toolbar.ObjectTip"))
                     .ghost()
                     .small()
                     .dropdown_caret(true)
@@ -397,8 +404,8 @@ impl SequencerEditor {
             .child(
                 Button::new("seq-sub")
                     .icon(IconName::Plus)
-                    .label("Sub-sequence")
-                    .tooltip("Play another sequence file from the playhead")
+                    .label(t!("Toolbar.SubSequence"))
+                    .tooltip(t!("Toolbar.SubSequenceTip"))
                     .ghost()
                     .small()
                     .dropdown_caret(true)
@@ -409,7 +416,7 @@ impl SequencerEditor {
             )
             .child(self.command(
                 icon("seq-save", IconName::FloppyDisk),
-                "Save (Ctrl+S)",
+                t!("Toolbar.Save"),
                 cx,
                 Self::save,
             ))
@@ -447,9 +454,9 @@ impl SequencerEditor {
                 .text_xs()
                 .text_color(theme.muted_foreground)
                 .child(if scene.is_none() {
-                    "No level being edited"
+                    t!("Monitor.NoLevel").to_string()
                 } else {
-                    "Add a camera object, then cut to it"
+                    t!("Monitor.NoCamera").to_string()
                 })
                 .into_any_element(),
         };
@@ -471,7 +478,7 @@ impl SequencerEditor {
         .size_full();
         v_flex()
             .size_full()
-            .child(heading("On air", live_name, cx))
+            .child(heading(t!("Monitor.OnAir"), live_name, cx))
             .child(
                 div()
                     .relative()
@@ -585,7 +592,7 @@ impl SequencerEditor {
         }
         v_flex()
             .size_full()
-            .child(heading("Cameras", "click or press 1-9 to cut".into(), cx))
+            .child(heading(t!("Panel.Cameras"), t!("Cameras.Hint").into(), cx))
             .child(
                 div()
                     .id("seq-bank")
@@ -597,7 +604,7 @@ impl SequencerEditor {
                         d.p_2()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child("No cameras in the sequence yet")
+                            .child(t!("Cameras.Empty").to_string())
                     }),
             )
     }
