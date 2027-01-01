@@ -7,6 +7,9 @@ use crate::{Id, Sequence, Shot, SubSequence, Tick, TrackData, WORLD_BINDING};
 
 /// How deep sub-sequences may nest, which also ends a cycle.
 pub const MAX_DEPTH: usize = 8;
+/// The most sub-sequences one sequence takes in, nested ones included. A file
+/// that names itself many times would otherwise be read millions of times.
+pub const MAX_INCLUDED: usize = 256;
 
 impl Sequence {
     /// This sequence with every sub-sequence's tracks, cuts and markers
@@ -19,8 +22,9 @@ impl Sequence {
         let mut out = self.clone();
         let mut problems = Vec::new();
         out.subsequences.clear();
+        let mut left = MAX_INCLUDED;
         for sub in &self.subsequences {
-            out.include(sub, load, 1, &mut problems);
+            out.include(sub, load, 1, &mut left, &mut problems);
         }
         (out, problems)
     }
@@ -30,12 +34,21 @@ impl Sequence {
         sub: &SubSequence,
         load: &mut dyn FnMut(&str) -> Result<Sequence, String>,
         depth: usize,
+        left: &mut usize,
         problems: &mut Vec<String>,
     ) {
         if depth > MAX_DEPTH {
             problems.push(format!("{}: nested too deep (a cycle?)", sub.path));
             return;
         }
+        let Some(fewer) = left.checked_sub(1) else {
+            let why = format!("more than {MAX_INCLUDED} sub-sequences, the rest is left out");
+            if problems.last() != Some(&why) {
+                problems.push(why);
+            }
+            return;
+        };
+        *left = fewer;
         let mut child = match load(&sub.path) {
             Ok(child) => child,
             Err(error) => {
@@ -45,7 +58,7 @@ impl Sequence {
         };
         let nested = std::mem::take(&mut child.subsequences);
         for inner in &nested {
-            child.include(inner, load, depth + 1, problems);
+            child.include(inner, load, depth + 1, left, problems);
         }
         let from = sub.start;
         let to = (sub.start + sub.length(child.duration)).min(self.duration);

@@ -188,6 +188,23 @@ fn sub_sequences_flatten_at_their_offset_and_cycles_end() {
 }
 
 #[test]
+fn a_sequence_that_names_itself_many_times_is_read_a_bounded_number_of_times() {
+    let mut parent = Sequence::new("s");
+    parent.subsequences.push(SubSequence::new(1, "loop", 0));
+    let mut reads = 0;
+    let (_, problems) = parent.flatten(&mut |_| {
+        reads += 1;
+        let mut child = Sequence::new("loop");
+        for id in 0..50 {
+            child.subsequences.push(SubSequence::new(id, "loop", 0));
+        }
+        Ok(child)
+    });
+    assert_eq!(reads, crate::nest::MAX_INCLUDED);
+    assert!(!problems.is_empty());
+}
+
+#[test]
 fn the_level_changes_freely_until_there_is_content() {
     let mut seq = Sequence::new("s");
     assert!(seq.set_level("maps/a.level"));
