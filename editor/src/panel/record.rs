@@ -6,6 +6,7 @@
 //! dragging it. Neither is in the level's undo; each edit, and each take, is
 //! one step of the sequence's.
 
+use rust_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -409,8 +410,8 @@ impl SequencerEditor {
             .gap_1()
             .child(
                 self.command(
-                    Button::new("seq-auto-key").label("Auto key"),
-                    "Edits of bound objects set keys at the playhead",
+                    Button::new("seq-auto-key").label(t!("Record.AutoKey")),
+                    t!("Record.AutoKeyTip"),
                     cx,
                     |this, _| this.set_auto_key(!this.record.auto_key),
                 )
@@ -418,14 +419,18 @@ impl SequencerEditor {
             )
             .child(self.command(
                 Button::new("seq-arm").label(format!("Arm ({})", self.record.armed.len())),
-                "Arm or disarm the selected objects for recording",
+                t!("Record.ArmTip"),
                 cx,
                 |this, _| this.arm_picked(),
             ))
             .child(
                 self.command(
-                    Button::new("seq-record").label(if recording { "Stop" } else { "Record" }),
-                    "Record the armed objects: fly a camera, drag anything else",
+                    Button::new("seq-record").label(if recording {
+                        t!("Record.Stop")
+                    } else {
+                        t!("Record.Record")
+                    }),
+                    t!("Record.RecordTip"),
                     cx,
                     |this, _| {
                         if this.recording() {
@@ -439,8 +444,8 @@ impl SequencerEditor {
             )
             .when(recording, |row| {
                 row.child(self.command(
-                    Button::new("seq-record-discard").label("Discard"),
-                    "Drop this take",
+                    Button::new("seq-record-discard").label(t!("Record.Discard")),
+                    t!("Record.DiscardTip"),
                     cx,
                     |this, _| {
                         this.stop_recording(false);

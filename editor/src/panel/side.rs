@@ -1,5 +1,6 @@
 //! The track list beside the lanes, scrolled with them.
 
+use rust_i18n::t;
 use std::collections::BTreeSet;
 
 use gpui::prelude::*;
@@ -196,7 +197,11 @@ impl SequencerEditor {
             } else {
                 IconName::NavArrowDown
             })
-            .tooltip(if collapsed { "Unfold" } else { "Fold" })
+            .tooltip(if collapsed {
+                t!("Tracks.Unfold")
+            } else {
+                t!("Tracks.Fold")
+            })
             .ghost()
             .xsmall()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -211,7 +216,7 @@ impl SequencerEditor {
     fn solo_button(&self, id: Id, cx: &mut Context<Self>) -> Button {
         Button::new(("seq-solo", id as usize))
             .label("S")
-            .tooltip("Solo: preview only this (not saved)")
+            .tooltip(t!("Tracks.SoloTip"))
             .ghost()
             .xsmall()
             .selected(self.model.solo.contains(&id))
@@ -255,7 +260,7 @@ impl SequencerEditor {
         let swatch = Button::new(("seq-folder-color", folder as usize))
             .icon(IconName::Folder)
             .text_color(rgb(color))
-            .tooltip("Folder colour")
+            .tooltip(t!("Tracks.FolderColour"))
             .ghost()
             .xsmall()
             .popup_menu(move |mut menu, _, _| {
@@ -316,7 +321,7 @@ impl SequencerEditor {
         if let Some((input, _)) = &self.search {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search tracks"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Tracks.Search")));
         let subscription = cx.subscribe_in(&input, window, |this, input, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.rows.filter = input.read(cx).value().to_string();
@@ -404,7 +409,7 @@ impl SequencerEditor {
         let solo = self.solo_button(binding, cx);
         let add = Button::new(("seq-add", binding as usize))
             .icon(IconName::Plus)
-            .tooltip("Add a property or event track from any component")
+            .tooltip(t!("Tracks.AddTrackTip"))
             .ghost()
             .xsmall()
             .popup_menu(move |mut menu, _, _| {
@@ -413,7 +418,7 @@ impl SequencerEditor {
                     _ => Vec::new(),
                 };
                 if options.is_empty() {
-                    return menu.label("The object is not in the open level");
+                    return menu.label(t!("Tracks.NotInLevel"));
                 }
                 for option in options {
                     let entity = entity.clone();
@@ -502,7 +507,7 @@ impl SequencerEditor {
         let add_line = matches!(found.data, TrackData::Subtitles(_)).then(|| {
             Button::new(("seq-add-line", index))
                 .icon(IconName::Plus)
-                .tooltip("Add a subtitle at the playhead")
+                .tooltip(t!("Tracks.AddSubtitle"))
                 .ghost()
                 .xsmall()
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -510,7 +515,10 @@ impl SequencerEditor {
                     cx.notify();
                 }))
         });
-        let toggle = |id: &'static str, label: &'static str, tooltip: &'static str, on: bool| {
+        let toggle = |id: &'static str,
+                      label: &'static str,
+                      tooltip: std::borrow::Cow<'static, str>,
+                      on: bool| {
             Button::new((id, index))
                 .label(label)
                 .tooltip(tooltip)
@@ -518,19 +526,21 @@ impl SequencerEditor {
                 .xsmall()
                 .selected(on)
         };
-        let mute =
-            toggle("seq-mute", "M", "Mute", muted).on_click(cx.listener(move |this, _, _, cx| {
+        let mute = toggle("seq-mute", "M", t!("Tracks.Mute"), muted).on_click(cx.listener(
+            move |this, _, _, cx| {
                 this.toggle_mute(track);
                 cx.notify();
-            }));
-        let lock =
-            toggle("seq-lock", "L", "Lock", locked).on_click(cx.listener(move |this, _, _, cx| {
+            },
+        ));
+        let lock = toggle("seq-lock", "L", t!("Tracks.Lock"), locked).on_click(cx.listener(
+            move |this, _, _, cx| {
                 this.toggle_lock(track);
                 cx.notify();
-            }));
+            },
+        ));
         let curve = Button::new(("seq-curve", index))
             .icon(IconName::GraphUp)
-            .tooltip("Show as a curve (C)")
+            .tooltip(t!("Tracks.ShowCurve"))
             .ghost()
             .xsmall()
             .selected(self.rows.curves.contains(&track))
@@ -540,23 +550,19 @@ impl SequencerEditor {
             }));
         let remove = Button::new(("seq-remove", index))
             .icon(IconName::Close)
-            .tooltip("Remove the track")
+            .tooltip(t!("Tracks.RemoveTrack"))
             .ghost()
             .xsmall()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.model.edit(|s| s.remove_track(track));
                 cx.notify();
             }));
-        let key = toggle(
-            "seq-key",
-            "◆",
-            "Key the level's current value at the playhead",
-            false,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.key_from_level(track);
-            cx.notify();
-        }));
+        let key = toggle("seq-key", "◆", t!("Tracks.KeyCurrent"), false).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.key_from_level(track);
+                cx.notify();
+            },
+        ));
         // A world track is named for what it does, not for a component.
         let (name, component) = match sequencer_format::WorldTrack::of(&name) {
             Some(kind) if component == sequencer_format::WORLD => {
@@ -596,7 +602,9 @@ impl SequencerEditor {
     pub(super) fn side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let search = self.search_box(window, cx);
-        let header = |text: &'static str, note: &'static str, height: f32| {
+        let header = |text: std::borrow::Cow<'static, str>,
+                      note: std::borrow::Cow<'static, str>,
+                      height: f32| {
             v_flex()
                 .h(px(height))
                 .px_2()
@@ -605,9 +613,13 @@ impl SequencerEditor {
                 .border_b_1()
                 .border_color(theme.border)
                 .text_xs()
-                .child(text)
+                .child(gpui::SharedString::from(text))
                 .when(!note.is_empty(), |d| {
-                    d.child(div().text_color(theme.muted_foreground).child(note))
+                    d.child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(gpui::SharedString::from(note)),
+                    )
                 })
         };
         let mut list = v_flex().absolute().w_full().top(px(-self.scroll));
@@ -692,7 +704,7 @@ impl SequencerEditor {
                         d.child(
                             Button::new("seq-solo-clear")
                                 .label("Solo ×")
-                                .tooltip("Show everything again")
+                                .tooltip(t!("Tracks.ShowAll"))
                                 .xsmall()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.model.clear_solo();
@@ -705,7 +717,7 @@ impl SequencerEditor {
                     .child(
                         Button::new("seq-new-folder")
                             .icon(IconName::FolderPlus)
-                            .tooltip("New folder around the selection (Ctrl+G)")
+                            .tooltip(t!("Tracks.NewFolderTip"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -715,17 +727,19 @@ impl SequencerEditor {
                     ),
             )
             .child(header(
-                "Camera output",
-                "What the sequence shows, shot by shot",
+                t!("Tracks.CameraOutput"),
+                t!("Tracks.CameraOutputHint"),
                 STRIP_HEIGHT,
             ))
-            .child(header("Camera cuts", "", CUTS_HEIGHT).on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.drop_rows(None);
-                    this.finish_drag(cx);
-                }),
-            ))
+            .child(
+                header(t!("Tracks.CameraCuts"), "".into(), CUTS_HEIGHT).on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.drop_rows(None);
+                        this.finish_drag(cx);
+                    }),
+                ),
+            )
             .child(
                 div()
                     .relative()
@@ -739,7 +753,7 @@ impl SequencerEditor {
                                 .p_2()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child("Press + Object to add something from the level."),
+                                .child(t!("Tracks.EmptyHint").to_string()),
                         )
                     }),
             )
@@ -754,7 +768,7 @@ impl SequencerEditor {
                     .border_color(theme.border)
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child("Overview"),
+                    .child(t!("Tracks.Overview").to_string()),
             )
     }
 }
@@ -783,13 +797,13 @@ fn row_menu(
         menu = take_items(menu, entity, id, cx);
         return item(
             menu,
-            "Delete".into(),
+            t!("Tracks.Delete").into(),
             Box::new(|this, _, _| this.delete_selection()),
         );
     }
     menu = item(
         menu,
-        "New folder".into(),
+        t!("Tracks.NewFolder").into(),
         Box::new(|this, _, _| this.new_folder()),
     );
     if let Row::Object(binding) = row {
@@ -798,7 +812,7 @@ fn row_menu(
     if let Row::Folder(folder) = row {
         menu = item(
             menu,
-            "Rename".into(),
+            t!("Tracks.Rename").into(),
             Box::new(move |this, window, cx| this.start_rename(folder, window, cx)),
         );
     }
@@ -831,15 +845,15 @@ fn row_menu(
     if inside.is_some() {
         menu = item(
             menu,
-            "Move out of folder".into(),
+            t!("Tracks.MoveOut").into(),
             Box::new(|this, _, _| this.move_selection_to(None)),
         );
     }
     let delete = match row {
-        Row::Sub(_) => "Delete",
-        Row::Folder(_) => "Delete folder (keep contents)",
-        Row::Object(_) => "Delete object",
-        Row::Track(_) => "Delete track",
+        Row::Sub(_) => t!("Tracks.Delete"),
+        Row::Folder(_) => t!("Tracks.DeleteFolder"),
+        Row::Object(_) => t!("Tracks.DeleteObject"),
+        Row::Track(_) => t!("Tracks.DeleteTrack"),
     };
     item(
         menu,

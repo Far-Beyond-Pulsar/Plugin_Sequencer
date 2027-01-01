@@ -12,5 +12,8 @@ pulsar_keyframes = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+pulsar_fuzz = { workspace = true }
+
 [lints]
 workspace = true

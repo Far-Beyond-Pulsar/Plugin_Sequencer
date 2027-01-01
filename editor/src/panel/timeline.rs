@@ -3,6 +3,7 @@
 //! surface of their own ([`ui_gpu_canvas`]), so panning and zooming redraw
 //! only that and nothing of the window is laid out or painted again.
 
+use rust_i18n::t;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -696,7 +697,7 @@ fn paint_labels(list: &mut DrawList, s: &Scene, c: Colors, (ox, oy, width): (f32
     }
     if sequence.shots.is_empty() {
         list.text(
-            "No cuts: click a camera, or press 1-9, to cut to it at the playhead",
+            &t!("Timeline.NoCuts"),
             ox + 8.0,
             cuts_top + 8.0,
             c.muted,

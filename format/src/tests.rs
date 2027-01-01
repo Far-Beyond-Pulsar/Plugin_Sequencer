@@ -188,6 +188,23 @@ fn sub_sequences_flatten_at_their_offset_and_cycles_end() {
 }
 
 #[test]
+fn a_sequence_that_names_itself_many_times_is_read_a_bounded_number_of_times() {
+    let mut parent = Sequence::new("s");
+    parent.subsequences.push(SubSequence::new(1, "loop", 0));
+    let mut reads = 0;
+    let (_, problems) = parent.flatten(&mut |_| {
+        reads += 1;
+        let mut child = Sequence::new("loop");
+        for id in 0..50 {
+            child.subsequences.push(SubSequence::new(id, "loop", 0));
+        }
+        Ok(child)
+    });
+    assert_eq!(reads, crate::nest::MAX_INCLUDED);
+    assert!(!problems.is_empty());
+}
+
+#[test]
 fn the_level_changes_freely_until_there_is_content() {
     let mut seq = Sequence::new("s");
     assert!(seq.set_level("maps/a.level"));
@@ -414,4 +431,49 @@ fn roles_keep_unique_names_and_take_a_default() {
     };
     sequence.set_target(hero, target.clone());
     assert_eq!(sequence.binding(hero).unwrap().target, target);
+}
+
+#[test]
+fn a_file_of_numbers_no_editor_makes_does_not_panic() {
+    let mut sequence = Sequence::new("hostile");
+    sequence.fps = 4_000_000_000;
+    let read = Sequence::from_json(sequence.to_json().unwrap().as_bytes()).unwrap();
+    assert!(read.ticks_per_frame() >= 1);
+    read.timecode(read.duration);
+    read.snap(read.duration);
+
+    sequence.next_id = u32::MAX;
+    assert!(Sequence::from_json(sequence.to_json().unwrap().as_bytes()).is_err());
+    sequence.next_id = 0;
+    sequence.duration = i64::MAX;
+    assert!(Sequence::from_json(sequence.to_json().unwrap().as_bytes()).is_err());
+}
+
+#[test]
+fn damaged_copies_of_a_sequence_and_a_queue_never_crash_the_reader() {
+    let (mut seq, track) = with_track();
+    seq.set_key(track, 0, Value::Number(0.0)).unwrap();
+    seq.set_key(track, 4 * S, Value::Number(10.0)).unwrap();
+    let valid = seq.to_json().unwrap().into_bytes();
+    assert!(Sequence::from_json(&valid).is_ok());
+    let mut damaged = pulsar_fuzz::json(&valid);
+    damaged.extend(pulsar_fuzz::bytes(&valid, 200));
+    pulsar_fuzz::survives(&damaged, |file| {
+        if let Ok(seq) = Sequence::from_json(file) {
+            let _ = seq.to_json();
+        }
+    });
+
+    let mut queue = queue::RenderQueue::default();
+    queue.entries.push(queue::RenderEntry::new("a.sequence"));
+    let valid = queue.to_json().unwrap().into_bytes();
+    let mut damaged = pulsar_fuzz::json(&valid);
+    damaged.extend(pulsar_fuzz::bytes(&valid, 100));
+    pulsar_fuzz::survives(&damaged, |file| {
+        if let Ok(queue) = queue::RenderQueue::from_json(file) {
+            for entry in &queue.entries {
+                let _ = (entry.name(), entry.check());
+            }
+        }
+    });
 }

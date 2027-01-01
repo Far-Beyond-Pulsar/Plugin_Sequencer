@@ -1,6 +1,8 @@
 //! The sequencer editor (`pulsar.sequencer`): the `.sequence` file type and
 //! its timeline. Design: `.agents/SEQUENCER_PLAN.md`.
 
+rust_i18n::i18n!("locales", fallback = "en");
+
 mod curve_view;
 mod layout;
 pub mod level;
