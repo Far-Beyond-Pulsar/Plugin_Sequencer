@@ -450,16 +450,13 @@ impl SequencerEditor {
 
     /// Write the layout once it has stopped changing.
     fn schedule_layout_save(&mut self, cx: &mut Context<Self>) {
-        self.layout_save = Some(cx.spawn(async move |editor, cx| {
-            cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = editor.update(cx, |editor, cx| {
-                if let Some(area) = editor.dock_area(cx) {
-                    write_layout(&SavedLayout {
-                        dock: area.read(cx).dump(cx),
-                        track_list_width: editor.track_list_width,
-                    });
-                }
-            });
+        self.layout_save = Some(ui_common::after_pause(SAVE_DELAY, cx, |editor, cx| {
+            if let Some(area) = editor.dock_area(cx) {
+                write_layout(&SavedLayout {
+                    dock: area.read(cx).dump(cx),
+                    track_list_width: editor.track_list_width,
+                });
+            }
         }));
     }
 }
