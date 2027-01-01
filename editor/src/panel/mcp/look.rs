@@ -4,13 +4,14 @@
 use gpui::Context;
 use pulsar_mcp::{Annotations, McpToolRegistration};
 use sequencer_format::{
-    slope_at, BlendCurve, Interp, PlaySettings, Side, TrackData, Value, WorldTrack,
+    slope_at, BlendCurve, Interp, PlaySettings, Side, TrackData, Value, WorldTrack, WORLD_BINDING,
 };
 use serde_json::{json, Value as Json};
 
+use super::part::{self, PART};
 use super::{
     at, describe_track, flag, id, ids, keys_of, need, number, on_editor, seconds, select_only,
-    text, tool, track, unknown, Call,
+    text, tool, track, unknown, Call, Part,
 };
 use crate::curve_view::AxisLock;
 use crate::panel::SequencerEditor;
@@ -39,7 +40,7 @@ fn curve_name(curve: BlendCurve) -> &'static str {
 }
 
 /// What `sequencer_inspect` adds to its answer.
-pub(super) fn describe(editor: &SequencerEditor, out: &mut Json, keys: bool) {
+pub(super) fn describe(editor: &SequencerEditor, out: &mut Json, keys: bool, part: &mut Part) {
     let sequence = &editor.model.sequence;
     let settings = &sequence.settings;
     out["settings"]["lock_input"] = json!(settings.lock_input);
@@ -48,9 +49,25 @@ pub(super) fn describe(editor: &SequencerEditor, out: &mut Json, keys: bool) {
     out["settings"]["blend_in"] = json!(settings.blend_in);
     out["settings"]["blend_out"] = json!(settings.blend_out);
     out["settings"]["blend_curve"] = json!(curve_name(settings.blend_curve));
-    out["world_tracks"] = WorldTrack::ALL
+    // Named tracks include the clip and subtitle tracks of no object, which the
+    // whole answer leaves out.
+    let tracks: Vec<sequencer_format::Id> = if part.names_tracks() {
+        sequence
+            .tracks
+            .iter()
+            .filter(|t| t.binding == WORLD_BINDING && part.shows(t))
+            .map(|t| t.id)
+            .collect()
+    } else {
+        WorldTrack::ALL
+            .into_iter()
+            .filter_map(|kind| sequence.world_track(kind))
+            .filter(|&id| sequence.track(id).is_some_and(|t| part.shows(t)))
+            .collect()
+    };
+    out["world_tracks"] = tracks
         .into_iter()
-        .filter_map(|kind| describe_track(sequence, sequence.world_track(kind)?, keys))
+        .filter_map(|id| describe_track(sequence, id, keys, part))
         .collect();
 }
 
@@ -144,8 +161,13 @@ pub(super) fn world(
     }
 }
 
-/// The keys of a property track with the slopes the curve uses.
-fn curve_keys(editor: &SequencerEditor, track: sequencer_format::Id) -> Result<Json, String> {
+/// The keys of a property track with the slopes the curve uses, [`PART`] of
+/// them from `offset` on.
+fn curve_keys(
+    editor: &SequencerEditor,
+    track: sequencer_format::Id,
+    offset: usize,
+) -> Result<Json, String> {
     let Some(TrackData::Property { keys, .. }) =
         editor.model.sequence.track(track).map(|t| &t.data)
     else {
@@ -156,9 +178,12 @@ fn curve_keys(editor: &SequencerEditor, track: sequencer_format::Id) -> Result<J
             .map(|c| slope_at(keys, i, c, side))
             .collect()
     };
-    let keys: Vec<Json> = keys
+    let all = keys.len();
+    let listed: Vec<Json> = keys
         .iter()
         .enumerate()
+        .skip(offset)
+        .take(PART)
         .map(|(i, k)| {
             json!({
                 "id": k.id,
@@ -170,7 +195,14 @@ fn curve_keys(editor: &SequencerEditor, track: sequencer_format::Id) -> Result<J
             })
         })
         .collect();
-    Ok(json!({ "keys": keys }))
+    let mut out = json!({ "keys": listed });
+    if listed.len() < all {
+        out["key_count"] = json!(all);
+    }
+    if offset.saturating_add(PART) < all {
+        out["next_offset"] = json!(offset + PART);
+    }
+    Ok(out)
 }
 
 pub(super) fn curve(
@@ -182,7 +214,7 @@ pub(super) fn curve(
     match need(args, "action")? {
         "keys" => {
             let track = track(editor, args, "track")?;
-            curve_keys(editor, track)
+            curve_keys(editor, track, part::offset(args)?)
         }
         "mode" => {
             let keys = keys_of(editor, args)?;
@@ -256,10 +288,10 @@ pub(super) fn tools(origin: &'static str) -> [McpToolRegistration; 2] {
             origin,
             "sequencer_curve",
             "Curves and tangents",
-            "The curve editor: keys (of a `track`, with their slopes), mode (auto, user, break, linear, constant for `ids` or the selected keys), tangent (set the `slope`, in units a second, of one `side` of key `id`; an auto key becomes user), frame (select `tracks` to show and fit the view), axis_lock (which way dragged keys move).",
+            "The curve editor: keys (of a `track`, with their slopes; at most 500 in one answer, from `offset`, and `next_offset` when there are more), mode (auto, user, break, linear, constant for `ids` or the selected keys), tangent (set the `slope`, in units a second, of one `side` of key `id`; an auto key becomes user), frame (select `tracks` to show and fit the view), axis_lock (which way dragged keys move).",
             schema!(
                 r#""action""#,
-                r#""action":{"type":"string","enum":["keys","mode","tangent","frame","axis_lock"],"description":"What to do."},"track":{"type":"integer","description":"Track id, for keys."},"tracks":{"type":"array","items":{"type":"integer"},"description":"Track ids, for frame."},"ids":{"type":"array","items":{"type":"integer"},"description":"Key ids, for mode."},"id":{"type":"integer","description":"Key id, for tangent."},"interp":{"type":"string","enum":["auto","user","break","linear","constant"],"description":"The mode."},"channel":{"type":"integer","description":"Which number of a vector, from 0."},"side":{"type":"string","enum":["arrive","leave"],"description":"Which tangent."},"slope":{"type":"number","description":"Value units a second."},"lock":{"type":"string","enum":["free","time","value"],"description":"For axis_lock."}"#
+                r#""action":{"type":"string","enum":["keys","mode","tangent","frame","axis_lock"],"description":"What to do."},"track":{"type":"integer","description":"Track id, for keys."},"offset":{"type":"integer","description":"For keys: next_offset of the answer before."},"tracks":{"type":"array","items":{"type":"integer"},"description":"Track ids, for frame."},"ids":{"type":"array","items":{"type":"integer"},"description":"Key ids, for mode."},"id":{"type":"integer","description":"Key id, for tangent."},"interp":{"type":"string","enum":["auto","user","break","linear","constant"],"description":"The mode."},"channel":{"type":"integer","description":"Which number of a vector, from 0."},"side":{"type":"string","enum":["arrive","leave"],"description":"Which tangent."},"slope":{"type":"number","description":"Value units a second."},"lock":{"type":"string","enum":["free","time","value"],"description":"For axis_lock."}"#
             ),
             Annotations::WRITES_IDEMPOTENT,
             on_editor!(curve),
