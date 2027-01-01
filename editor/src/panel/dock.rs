@@ -9,6 +9,7 @@
 //! (`configs/sequencer_layout.json`, rewritten in place) and read back when an
 //! editor opens. The View menu brings a closed panel back and resets it all.
 
+use rust_i18n::t;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -71,14 +72,14 @@ impl Kind {
         }
     }
 
-    pub(super) fn title(self) -> &'static str {
+    pub(super) fn title(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Kind::Program => "Program",
-            Kind::Cameras => "Cameras",
-            Kind::Details => "Details",
-            Kind::Timeline => "Timeline",
-            Kind::Curves => "Curves",
-            Kind::Render => "Render Queue",
+            Kind::Program => t!("Panel.Program"),
+            Kind::Cameras => t!("Panel.Cameras"),
+            Kind::Details => t!("Panel.Details"),
+            Kind::Timeline => t!("Panel.Timeline"),
+            Kind::Curves => t!("Panel.Curves"),
+            Kind::Render => t!("Panel.RenderQueue"),
         }
     }
 
@@ -151,7 +152,10 @@ impl Panel for SequencerPanel {
     }
 
     fn title(&self, _: &Window, _: &App) -> AnyElement {
-        div().text_sm().child(self.kind.title()).into_any_element()
+        div()
+            .text_sm()
+            .child(self.kind.title().to_string())
+            .into_any_element()
     }
 
     fn dump(&self, _: &App) -> PanelState {
@@ -411,7 +415,7 @@ impl SequencerEditor {
             return;
         };
         if panel_names(&area.read(cx).dump(cx)).contains(&kind.name()) {
-            self.model.status = format!("{} is already open", kind.title());
+            self.model.status = t!("Panel.AlreadyOpen", panel = kind.title()).to_string();
             return;
         }
         let editor = cx.entity().downgrade();

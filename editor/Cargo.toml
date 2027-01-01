@@ -16,6 +16,8 @@ plugin_manager = { workspace = true }
 engine_backend = { workspace = true }
 editor_task_queue = { workspace = true }
 ui_common = { workspace = true }
+# The texts of the panel, from `locales/`.
+rust-i18n = { workspace = true }
 # The render queue: the job file, the process it starts and its progress.
 pulsar_movie = { workspace = true }
 ui_build = { workspace = true }
