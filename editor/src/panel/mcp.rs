@@ -22,6 +22,7 @@ use sequencer_format::{
 };
 use serde_json::{json, Map, Value as Json};
 
+use self::part::{selection_json, Part};
 use super::subsequences::NewTake;
 use super::SequencerEditor;
 use crate::level::{self, Addable};
@@ -235,16 +236,6 @@ fn track(editor: &SequencerEditor, args: &Json, name: &str) -> Result<Id, String
     }
 }
 
-fn selection_json(selection: &Selection) -> Json {
-    json!({
-        "keys": selection.keys,
-        "tracks": selection.tracks,
-        "bindings": selection.bindings,
-        "sections": selection.sections,
-        "folders": selection.folders,
-    })
-}
-
 /// What an edit left selected, which is what it made.
 fn selected(editor: &SequencerEditor) -> Json {
     json!({ "selection": selection_json(&editor.model.selection) })
@@ -261,7 +252,7 @@ fn seconds(t: Tick) -> f64 {
     ticks_to_seconds(t)
 }
 
-fn describe_track(sequence: &Sequence, id: Id, keys: bool) -> Option<Json> {
+fn describe_track(sequence: &Sequence, id: Id, keys: bool, part: &mut Part) -> Option<Json> {
     let track = sequence.track(id)?;
     let mut out = Map::new();
     out.insert("id".into(), json!(track.id));
@@ -281,6 +272,7 @@ fn describe_track(sequence: &Sequence, id: Id, keys: bool) -> Option<Json> {
             if keys {
                 let values: Vec<Json> = values
                     .iter()
+                    .filter(|k| part.key(k.t))
                     .map(|k| {
                         json!({
                             "id": k.id,
@@ -299,6 +291,7 @@ fn describe_track(sequence: &Sequence, id: Id, keys: bool) -> Option<Json> {
             if keys {
                 let events: Vec<Json> = events
                     .iter()
+                    .filter(|e| part.key(e.t))
                     .map(|e| {
                         json!({
                             "id": e.id,
@@ -313,7 +306,7 @@ fn describe_track(sequence: &Sequence, id: Id, keys: bool) -> Option<Json> {
             }
         }
         data @ (TrackData::Clips { .. } | TrackData::Subtitles(_)) => {
-            clips::describe_track(data, &mut out);
+            clips::describe_track(data, &mut out, part);
         }
     }
     Some(Json::Object(out))
@@ -328,9 +321,14 @@ fn inspect(
     let keys = flag(args, "keys").unwrap_or(true);
     let model = &editor.model;
     let sequence = &model.sequence;
-    let bindings: Vec<Json> = sequence
+    let mut part = Part::of(args, sequence)?;
+    let shown: Vec<_> = sequence
         .bindings
         .iter()
+        .filter(|b| part.shows_binding(sequence, b.id))
+        .collect();
+    let bindings: Vec<Json> = shown
+        .into_iter()
         .map(|b| {
             let target = match &b.target {
                 Target::Object(object) => json!({ "object": object }),
@@ -339,12 +337,12 @@ fn inspect(
                     json!({ "spawned": spawn.class, "position": spawn.position })
                 }
             };
-            let tracks: Vec<Json> = sequence
-                .tracks
-                .iter()
-                .filter(|t| t.binding == b.id)
-                .filter_map(|t| describe_track(sequence, t.id, keys))
-                .collect();
+            let mut tracks = Vec::new();
+            for t in sequence.tracks.iter().filter(|t| t.binding == b.id) {
+                if part.shows(t) {
+                    tracks.extend(describe_track(sequence, t.id, keys, &mut part));
+                }
+            }
             json!({
                 "id": b.id,
                 "name": b.name,
@@ -428,18 +426,19 @@ fn inspect(
         "can_undo": model.can_undo(),
         "can_redo": model.can_redo(),
     });
-    look::describe(editor, &mut out, keys);
+    look::describe(editor, &mut out, keys, &mut part);
     if flag(args, "level_objects") == Some(true) {
         let scene = model
             .scene()
             .ok_or("the sequence's level is not open for editing")?;
         let scene = scene.read();
-        out["level_objects"] = level::objects(&scene.world)
+        let objects = level::objects(&scene.world)
             .into_iter()
             .map(|(object, camera)| {
                 json!({ "id": object.id, "name": object.name, "camera": camera })
             })
             .collect();
+        part.objects(objects, &mut out);
     }
     if args.get("addable_to").is_some() {
         let binding = binding(editor, args, "addable_to")?;
@@ -456,6 +455,7 @@ fn inspect(
             })
             .collect();
     }
+    part.finish(&mut out);
     Ok(out)
 }
 
@@ -1328,6 +1328,7 @@ macro_rules! schema {
 
 mod clips;
 mod look;
+mod part;
 mod record;
 mod render;
 
@@ -1376,10 +1377,10 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_inspect",
             "Read a sequence",
-            "Everything of an open sequence: settings, level, transport, folders, objects and roles with their tracks and keys, camera cuts, markers, sub-sequences and takes, selection, solo. Times are seconds. Ids from here are what the other tools take.",
+            "Everything of an open sequence: settings, level, transport, folders, objects and roles with their tracks and keys, camera cuts, markers, sub-sequences and takes, selection, solo. Times are seconds. Ids from here are what the other tools take. One answer lists at most 500 keys (clips and subtitle lines count as keys) and 500 level objects: `next_offset` is the `offset` of the rest. A selection of more than 500 ids is its `count` and the first 500.",
             schema!(
                 "",
-                r#""keys":{"type":"boolean","description":"Include every key (default true)."},"level_objects":{"type":"boolean","description":"Also list the open level's objects."},"addable_to":{"type":"integer","description":"Binding id: also list the properties and methods a track can be added for."}"#
+                r#""keys":{"type":"boolean","description":"Include the keys (default true)."},"tracks":{"type":"array","items":{"type":"integer"},"description":"Only these tracks, and the objects that hold them. Not with bindings."},"bindings":{"type":"array","items":{"type":"integer"},"description":"Only these objects and roles."},"from":{"type":"number","description":"Seconds: only keys, clips and lines from here on."},"to":{"type":"number","description":"Seconds: only keys, clips and lines up to here."},"offset":{"type":"integer","description":"next_offset of the answer before."},"level_objects":{"type":"boolean","description":"Also list the open level's objects."},"addable_to":{"type":"integer","description":"Binding id: also list the properties and methods a track can be added for."}"#
             ),
             Annotations::READ_ONLY,
             on_editor!(inspect),
@@ -1729,5 +1730,80 @@ mod tests {
         assert!(run(clips::clip, json!({ "action": "add", "path": "a.nothing" })).is_err());
         run(clips::subtitle, json!({ "action": "remove", "id": line })).unwrap();
         assert!(run(clips::subtitle, json!({ "action": "remove", "id": line })).is_err());
+    }
+
+    #[gpui::test]
+    fn a_long_sequence_is_read_in_parts(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            ui::init(cx);
+            ui::themes::init(cx);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Long.sequence");
+        let mut sequence = Sequence::new("Long");
+        let fade = sequence.add_world_track(sequencer_format::WorldTrack::Fade);
+        for i in 0..600 {
+            sequence.set_key(fade, i * 1000, Value::Vector(vec![0.0; 4]));
+        }
+        let lines = sequence.add_track(
+            sequencer_format::WORLD_BINDING,
+            TrackData::Subtitles(Vec::new()),
+        );
+        sequence.add_subtitle(lines, "Hello".into(), 0, 1000);
+        engine_fs::virtual_fs::write_file(&path, sequence.to_json().unwrap().as_bytes()).unwrap();
+        let editor =
+            cx.update(|cx| cx.new(|cx| SequencerEditor::new(path.clone(), "sequencer_editor", cx)));
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if !cx.read(|cx| editor.read(cx).model.loading) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut run = |handler: Handler, args: Json| {
+            cx.update(|cx| {
+                editor.update(cx, |editor, cx| {
+                    let call = Call {
+                        args: &args,
+                        window: None,
+                    };
+                    apply(editor, handler, &call, cx)
+                })
+            })
+        };
+        let keys = |read: &Json| read["world_tracks"][0]["keys"].as_array().unwrap().len();
+
+        let first = run(inspect, json!({})).unwrap();
+        assert_eq!(first["world_tracks"][0]["key_count"], 600);
+        assert_eq!(keys(&first), 500);
+        assert_eq!(first["next_offset"], 500);
+        let rest = run(inspect, json!({ "offset": 500 })).unwrap();
+        assert_eq!(keys(&rest), 100);
+        assert!(rest.get("next_offset").is_none());
+
+        // A subtitle track of no object is read by its id.
+        let read = run(inspect, json!({ "tracks": [lines] })).unwrap();
+        assert_eq!(read["world_tracks"][0]["lines"][0]["text"], "Hello");
+        assert!(read.get("next_offset").is_none());
+        let later = run(inspect, json!({ "tracks": [lines], "from": 1.0 })).unwrap();
+        assert_eq!(later["world_tracks"][0]["line_count"], 1);
+        assert_eq!(later["world_tracks"][0]["lines"], json!([]));
+        assert!(run(inspect, json!({ "tracks": [999] })).is_err());
+
+        let first = run(look::curve, json!({ "action": "keys", "track": fade })).unwrap();
+        assert_eq!(first["keys"].as_array().unwrap().len(), 500);
+        assert_eq!(first["key_count"], 600);
+        let rest = run(
+            look::curve,
+            json!({ "action": "keys", "track": fade, "offset": first["next_offset"] }),
+        )
+        .unwrap();
+        assert_eq!(rest["keys"].as_array().unwrap().len(), 100);
+        assert!(rest.get("next_offset").is_none());
+
+        let all = run(select, json!({ "all_keys": true })).unwrap();
+        assert_eq!(all["selection"]["count"], 600);
+        assert_eq!(all["selection"]["keys"].as_array().unwrap().len(), 500);
     }
 }

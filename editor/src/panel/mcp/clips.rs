@@ -12,20 +12,23 @@ use serde_json::{json, Map, Value as Json};
 
 use super::{
     at, binding, flag, id, ids, need, number, on_editor, seconds, select_only, text, time, tool,
-    track, unknown, Call,
+    track, unknown, Call, Part,
 };
 use crate::panel::clips::{add_asset_clip, asset_length, project_path};
 use crate::panel::SequencerEditor;
 use crate::selection::Selection;
 
-/// The clips or lines of a track, for `sequencer_inspect`.
-pub(super) fn describe_track(data: &TrackData, out: &mut Map<String, Json>) {
+/// The clips or lines of a track, for `sequencer_inspect`: those `part` lists,
+/// and how many there are when that is not all of them.
+pub(super) fn describe_track(data: &TrackData, out: &mut Map<String, Json>, part: &mut Part) {
     match data {
         TrackData::Clips { driver, clips } => {
             out.insert("kind".into(), json!("clips"));
             out.insert("driver".into(), json!(driver));
+            let all = clips.len();
             let clips: Vec<Json> = clips
                 .iter()
+                .filter(|c| part.span(c.start, c.length))
                 .map(|c| {
                     json!({
                         "id": c.id,
@@ -43,12 +46,17 @@ pub(super) fn describe_track(data: &TrackData, out: &mut Map<String, Json>) {
                     })
                 })
                 .collect();
+            if clips.len() < all {
+                out.insert("clip_count".into(), json!(all));
+            }
             out.insert("clips".into(), json!(clips));
         }
         TrackData::Subtitles(lines) => {
             out.insert("kind".into(), json!("subtitles"));
+            let all = lines.len();
             let lines: Vec<Json> = lines
                 .iter()
+                .filter(|l| part.span(l.start, l.length))
                 .map(|l| {
                     json!({
                         "id": l.id,
@@ -60,6 +68,9 @@ pub(super) fn describe_track(data: &TrackData, out: &mut Map<String, Json>) {
                     })
                 })
                 .collect();
+            if lines.len() < all {
+                out.insert("line_count".into(), json!(all));
+            }
             out.insert("lines".into(), json!(lines));
         }
         TrackData::Property { .. } | TrackData::Events(_) => {}
