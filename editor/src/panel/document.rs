@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::*;
 use plugin_editor_api::actions::OpenFile;
+use ui_common::document_io;
 use ui_common::in_task::InTask as _;
 use ui_common::{AssetPickedEvent, AssetPicker, AssetQuery};
 
@@ -32,22 +33,40 @@ impl SequencerEditor {
 
     /// Write the sequence, off the UI thread.
     pub(super) fn save(&mut self, cx: &mut Context<Self>) {
+        // How it went is in the status line.
+        drop(self.save_then(false, cx));
+    }
+
+    /// With `keep_theirs`, a file someone else wrote since it was read is not
+    /// replaced.
+    pub(super) fn save_then(
+        &mut self,
+        keep_theirs: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
         let Some(json) = self.model.start_save() else {
-            return;
+            return Task::ready(Err(self.model.status.to_string()));
         };
-        let path = self.model.path.clone();
-        cx.in_task(
-            task("Save sequence"),
-            move |_| {
-                engine_fs::virtual_fs::save_file(&path, json.as_bytes())
-                    .map_err(|e| format!("{e:#}"))
+        let seen = self.seen.clone();
+        self.writing += 1;
+        document_io::write_then(
+            cx,
+            self.model.path.clone(),
+            move |path| {
+                if keep_theirs {
+                    seen.check(path, json.as_bytes())?;
+                }
+                engine_fs::virtual_fs::save_file(path, json.as_bytes())
+                    .map_err(|e| format!("{e:#}"))?;
+                seen.note(json.as_bytes());
+                Ok(())
             },
             |editor: &mut Self, result, cx| {
-                editor.model.saved(result);
+                editor.writing -= 1;
+                editor.model.saved(result.clone());
                 cx.notify();
             },
         )
-        .detach();
     }
 
     // ── Level ───────────────────────────────────────────────────────────

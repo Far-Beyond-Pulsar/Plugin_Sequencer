@@ -489,6 +489,11 @@ impl Model {
         }
     }
 
+    /// Whether the sequence shown is the file's, so that it may be written.
+    pub fn can_save(&self) -> bool {
+        !self.loading && !self.unreadable
+    }
+
     /// The bytes to write, or `None` when there is nothing safe to write.
     /// The caller writes them and reports to [`Self::saved`].
     pub fn start_save(&mut self) -> Option<String> {

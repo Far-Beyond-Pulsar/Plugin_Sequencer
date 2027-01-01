@@ -42,6 +42,7 @@ use ui::input::InputState;
 use ui::resizable::ResizableState;
 use ui::workspace::Workspace;
 use ui::{v_flex, ActiveTheme};
+use ui_common::document_io::Seen;
 use ui_common::in_task::InTask as _;
 use ui_common::AssetPicker;
 use ui_gpu_canvas::GpuCanvas;
@@ -179,6 +180,11 @@ pub struct SequencerEditor {
     picker: Option<(Entity<AssetPicker>, Subscription)>,
     last_frame: Option<Instant>,
     focus_handle: FocusHandle,
+    /// What the file held when it was last read or written here.
+    seen: Seen,
+    /// Saves handed over that are not on disk yet.
+    writing: usize,
+    me: WeakEntity<Self>,
 }
 
 /// The refresh of the window's display in millihertz (0: unknown).
@@ -214,9 +220,12 @@ impl SequencerEditor {
     pub fn new(path: PathBuf, origin: &'static str, cx: &mut Context<Self>) -> Self {
         keys::bind_default_keys(cx);
         let read = path.clone();
+        let seen = Seen::default();
+        let noted = seen.clone();
         let load = cx.in_task(
             task("Open sequence"),
             move |_| {
+                noted.note_file(&read);
                 let bytes = engine_fs::virtual_fs::read_file(&read).unwrap_or_default();
                 let nested = Sequence::from_json(&bytes)
                     .map(|sequence| model::read_nested(&sequence, sequencer_runtime::session::read))
@@ -246,6 +255,9 @@ impl SequencerEditor {
             }
         });
         Self {
+            seen,
+            writing: 0,
+            me: cx.weak_entity(),
             _load: load,
             stale_nested: false,
             reading_nested: false,
@@ -299,6 +311,20 @@ impl Panel for SequencerEditor {
 
     fn panel_file_path(&self, _: &App) -> Option<PathBuf> {
         Some(self.model.path.clone())
+    }
+
+    fn tab_unsaved(&self, _: &App) -> bool {
+        self.model.dirty || self.writing > 0
+    }
+
+    fn can_save_tab(&self, _: &App) -> bool {
+        self.model.can_save()
+    }
+
+    fn save_tab(&mut self, _: &mut Window, cx: &mut App) -> ui::dock::SaveTab {
+        ui_common::document_io::save_later(self.me.clone(), cx, |editor, cx| {
+            editor.save_then(true, cx)
+        })
     }
 
     fn title(&self, _: &Window, _: &App) -> AnyElement {
