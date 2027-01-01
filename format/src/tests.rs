@@ -432,3 +432,19 @@ fn roles_keep_unique_names_and_take_a_default() {
     sequence.set_target(hero, target.clone());
     assert_eq!(sequence.binding(hero).unwrap().target, target);
 }
+
+#[test]
+fn a_file_of_numbers_no_editor_makes_does_not_panic() {
+    let mut sequence = Sequence::new("hostile");
+    sequence.fps = 4_000_000_000;
+    let read = Sequence::from_json(sequence.to_json().unwrap().as_bytes()).unwrap();
+    assert!(read.ticks_per_frame() >= 1);
+    read.timecode(read.duration);
+    read.snap(read.duration);
+
+    sequence.next_id = u32::MAX;
+    assert!(Sequence::from_json(sequence.to_json().unwrap().as_bytes()).is_err());
+    sequence.next_id = 0;
+    sequence.duration = i64::MAX;
+    assert!(Sequence::from_json(sequence.to_json().unwrap().as_bytes()).is_err());
+}

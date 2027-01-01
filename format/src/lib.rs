@@ -255,6 +255,7 @@ impl Sequence {
         let mut document = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         migrate::upgrade(&mut document)?;
         let mut sequence: Self = serde_json::from_value(document).map_err(|e| e.to_string())?;
+        sequence.within_limits()?;
         sequence.normalize();
         Ok(sequence)
     }
@@ -263,9 +264,38 @@ impl Sequence {
         serde_json::to_string_pretty(self).map_err(|e| e.to_string())
     }
 
+    /// Refuse ids and times no editor makes, which its arithmetic would
+    /// overflow on.
+    fn within_limits(&self) -> Result<(), String> {
+        const MOST_ID: Id = Id::MAX / 2;
+        // About thirty years.
+        const MOST_TICKS: Tick = TICKS_PER_SECOND * 1_000_000_000;
+        if self.next_id > MOST_ID || self.highest_id() > MOST_ID {
+            return Err("an id is too large".into());
+        }
+        let clips = self.tracks.iter().flat_map(|t| match &t.data {
+            TrackData::Clips { clips, .. } => clips.as_slice(),
+            _ => &[],
+        });
+        let times = clips
+            .flat_map(|c| [c.start, c.length])
+            .chain(
+                self.subsequences
+                    .iter()
+                    .flat_map(|s| [s.start, s.offset, s.length.unwrap_or(0)]),
+            )
+            .chain([self.duration]);
+        for time in times {
+            if time.unsigned_abs() > MOST_TICKS as u64 {
+                return Err("a time is too large".into());
+            }
+        }
+        Ok(())
+    }
+
     /// Restore the ordering and id invariants of a hand-edited file.
     fn normalize(&mut self) {
-        self.fps = self.fps.max(1);
+        self.fps = self.fps.clamp(1, TICKS_PER_SECOND as u32);
         self.duration = self.duration.max(1);
         for track in &mut self.tracks {
             match &mut track.data {
@@ -345,7 +375,7 @@ impl Sequence {
     }
 
     pub fn ticks_per_frame(&self) -> Tick {
-        TICKS_PER_SECOND / i64::from(self.fps.max(1))
+        (TICKS_PER_SECOND / i64::from(self.fps.max(1))).max(1)
     }
 
     pub fn snap(&self, t: Tick) -> Tick {
