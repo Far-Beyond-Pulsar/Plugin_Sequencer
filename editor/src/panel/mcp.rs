@@ -10,8 +10,10 @@
 //! (`fn(&mut SequencerEditor, &Call, &mut Context<_>)`) or an action of an
 //! existing one, and an entry in [`tools`].
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -94,7 +96,12 @@ pub(crate) struct Call<'a> {
     args: &'a Json,
     /// The editor's window, for what needs one.
     window: Option<AnyWindowHandle>,
+    /// Set by a handler whose undo step comes after it returns.
+    landing: Cell<Option<Landing>>,
 }
+
+/// What hears of a step that comes later: a new take's path.
+type Landing = Receiver<Result<String, String>>;
 
 type Handler =
     fn(&mut SequencerEditor, &Call<'_>, &mut Context<SequencerEditor>) -> Result<Json, String>;
@@ -145,10 +152,38 @@ fn on_editor(arguments: &str, handler: Handler) -> ToolResult {
         let call = Call {
             args: &args,
             window: Some(window),
+            landing: Cell::new(None),
         };
-        editor.update(cx, |editor, cx| apply(editor, handler, &call, cx))
+        let answer = editor.update(cx, |editor, cx| apply(editor, handler, &call, cx))?;
+        Ok::<_, String>((answer, call.landing.take()))
     });
-    answer(done.and_then(|inner| inner))
+    answer(
+        done.and_then(|inner| inner)
+            .and_then(|(answer, landing)| match landing {
+                Some(landing) => land(answer, &landing, UI_WAIT),
+                None => Ok(answer),
+            }),
+    )
+}
+
+/// `answer` once the take is in the history, so that the next call's undo
+/// takes back this one. Waits off the UI thread, which adds the take.
+fn land(mut answer: Json, landing: &Landing, wait: Duration) -> Result<Json, String> {
+    match landing.recv_timeout(wait) {
+        Ok(Ok(path)) => {
+            answer["changed"] = json!(true);
+            answer["take"] = json!(path);
+            Ok(answer)
+        }
+        Ok(Err(error)) => Err(format!("no new take, the sequence is unchanged: {error}")),
+        Err(RecvTimeoutError::Timeout) => Err(format!(
+            "the take was not added within {wait:?}. It is still being made and will be one \
+             undo step when it is added; check sequencer_inspect before you undo"
+        )),
+        Err(RecvTimeoutError::Disconnected) => {
+            Err("the take was not added: its task failed. The sequence is unchanged".into())
+        }
+    }
 }
 
 // ── Arguments ───────────────────────────────────────────────────────────
@@ -248,6 +283,21 @@ fn selection_json(selection: &Selection) -> Json {
 /// What an edit left selected, which is what it made.
 fn selected(editor: &SequencerEditor) -> Json {
     json!({ "selection": selection_json(&editor.model.selection) })
+}
+
+/// Everything `edits` changes is one undo step.
+fn one_step<T>(editor: &mut SequencerEditor, edits: impl FnOnce(&mut SequencerEditor) -> T) -> T {
+    editor.model.begin_group();
+    let made = edits(editor);
+    editor.model.end_group();
+    made
+}
+
+/// Give the object just added, which is selected, the `name` asked for.
+fn name_added(editor: &mut SequencerEditor, args: &Json) {
+    if let (Some(name), Some(&id)) = (text(args, "name"), editor.model.selection.bindings.first()) {
+        editor.rename_item(id, name);
+    }
 }
 
 /// Select `made` alone, so the delete and clipboard commands act on it.
@@ -503,26 +553,20 @@ fn object(
             let object = level_object(editor, need(args, "object")?)?;
             editor.add_object(object);
         }
-        "add_role" => {
+        "add_role" => one_step(editor, |editor| {
             editor.new_role();
-            if let Some(name) = text(args, "name") {
-                if let Some(&id) = editor.model.selection.bindings.first() {
-                    editor.rename_item(id, name);
-                }
-            }
-        }
+            name_added(editor, args);
+        }),
         "add_spawned" => {
             let class = need(args, "class")?;
             let known = super::objects::class_names();
             if !known.iter().any(|name| name == class) {
                 return Err(format!("no class `{class}`; the classes are {known:?}"));
             }
-            editor.add_spawned(class);
-            if let Some(name) = text(args, "name") {
-                if let Some(&id) = editor.model.selection.bindings.first() {
-                    editor.rename_item(id, name);
-                }
-            }
+            one_step(editor, |editor| {
+                editor.add_spawned(class);
+                name_added(editor, args);
+            });
         }
         "rename" => {
             let id = binding(editor, args, "id")?;
@@ -684,6 +728,11 @@ fn keys(
         }
         "interp" | "toggle_required" | "delete" => {
             let keys = keys_of(editor, args)?;
+            // Refused before the selection changes.
+            let interp = match action {
+                "interp" => Some(look::interp(need(args, "interp")?)?),
+                _ => None,
+            };
             select_only(
                 editor,
                 Selection {
@@ -691,10 +740,10 @@ fn keys(
                     ..Selection::default()
                 },
             );
-            match action {
-                "interp" => editor.set_interp(look::interp(need(args, "interp")?)?),
-                "toggle_required" => editor.toggle_required(),
-                _ => editor.delete_selection(),
+            match interp {
+                Some(interp) => editor.set_interp(interp),
+                None if action == "toggle_required" => editor.toggle_required(),
+                None => editor.delete_selection(),
             }
         }
         action => return Err(unknown(action)),
@@ -771,14 +820,14 @@ fn folders(
         }
     };
     match need(args, "action")? {
-        "new" => {
+        "new" => one_step(editor, |editor| {
             editor.new_folder();
             if let (Some(name), Some(&id)) =
                 (text(args, "name"), editor.model.selection.folders.first())
             {
                 editor.rename_item(id, name);
             }
-        }
+        }),
         "rename" => {
             let id = folder(editor, "id")?;
             editor.rename_item(id, need(args, "name")?);
@@ -884,8 +933,12 @@ fn subsequences(
             }
             editor.switch_take(id, &take);
         }
-        "new_take" => editor.new_take(id, NewTake::Empty, cx),
-        "duplicate_take" => editor.new_take(id, NewTake::Duplicate, cx),
+        "new_take" => call
+            .landing
+            .set(Some(editor.new_take(id, NewTake::Empty, cx))),
+        "duplicate_take" => call
+            .landing
+            .set(Some(editor.new_take(id, NewTake::Duplicate, cx))),
         "remove" => {
             select_only(
                 editor,
@@ -1075,10 +1128,12 @@ fn settings(
 ) -> Result<Json, String> {
     let args = call.args;
     let staging = look::settings_change(args)?;
-    if let Some(level) = text(args, "level") {
-        if editor.model.sequence.level_locked() {
-            return Err("the level is fixed once the sequence has content".into());
-        }
+    let level = text(args, "level");
+    if level.is_some() && editor.model.sequence.level_locked() {
+        return Err("the level is fixed once the sequence has content".into());
+    }
+    editor.model.begin_group();
+    if let Some(level) = level {
         let level = level.replace('\\', "/");
         editor.model.edit(|s| {
             s.set_level(level);
@@ -1115,6 +1170,7 @@ fn settings(
         }
         staging(settings);
     });
+    editor.model.end_group();
     Ok(json!({}))
 }
 
@@ -1367,7 +1423,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_new",
             "Create a sequence file",
-            "Write a new empty .sequence file in the project. Then open it with editor_open_file.",
+            "Write a new empty .sequence file in the project. Then open it with editor_open_file. No undo.",
             r#"{"type":"object","properties":{"path":{"type":"string","description":"Project-relative path ending in .sequence."}},"required":["path"]}"#,
             Annotations::WRITES,
             new_sequence,
@@ -1388,7 +1444,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_save",
             "Save the sequence",
-            "Write the sequence to its file. The write is queued; sequencer_inspect's `unsaved` says whether edits are left.",
+            "Write the sequence to its file. The write is queued; sequencer_inspect's `unsaved` says whether edits are left. No undo.",
             schema!("", r#""_":{"type":"null","description":"No arguments."}"#),
             Annotations::DESTRUCTIVE,
             on_editor!(save),
@@ -1397,7 +1453,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_settings",
             "Set length, level and playback",
-            "Set the sequence's duration in seconds, its level (only while it is empty; the level is opened) and how the game plays it.",
+            "Set the sequence's duration in seconds, its level (only while it is empty; the level is opened) and how the game plays it. One undo step.",
             schema!(
                 "",
                 r#""duration":{"type":"number","description":"Seconds."},"level":{"type":"string","description":"Project-relative level path."},"layered":{"type":"boolean","description":"Plays beside others instead of replacing."},"interruptible":{"type":"boolean","description":"A later sequence may replace it."},"skippable":{"type":"boolean","description":"May be skipped."},"looping":{"type":"boolean","description":"Loops in game."},"restore_at_end":{"type":"boolean","description":"Put driven properties back when it ends."},"lock_input":{"type":"boolean","description":"No gameplay input while it plays, but for skip_action."},"hide_hud":{"type":"boolean","description":"Hide the HUD while it plays."},"skip_action":{"type":"string","description":"The input action let through while locked."},"blend_in":{"type":"number","description":"Seconds from gameplay's view to the first camera."},"blend_out":{"type":"number","description":"Seconds back to gameplay's view at the end."},"blend_curve":{"type":"string","enum":["linear","ease_in","ease_out","ease_in_out"],"description":"Shape of the blends."}"#
@@ -1469,7 +1525,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_folder",
             "Organise tracks in folders",
-            "new (around the selected objects or tracks, or inside the selected folder), rename, color, move_selection (into `id`, or out to the top without it), collapse, expand, remove (keeps what it holds).",
+            "new (around the selected objects or tracks, or inside the selected folder), rename, color, move_selection (into `id`, or out to the top without it), collapse, expand, remove (keeps what it holds). collapse and expand make no undo step.",
             schema!(
                 r#""action""#,
                 r##""action":{"type":"string","enum":["new","rename","color","move_selection","collapse","expand","remove"],"description":"What to do."},"id":{"type":"integer","description":"Folder id (collapse and expand also take a binding id)."},"name":{"type":"string","description":"Folder name."},"color":{"type":"string","description":"#rrggbb."}"##
@@ -1481,7 +1537,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_subsequence",
             "Edit sub-sequences and takes",
-            "add a .sequence file as a clip, move it, trim_start, trim_end, rate, switch_take, new_take, duplicate_take (both written in the background), remove. To edit a sub-sequence's contents open its file with editor_open_file.",
+            "add a .sequence file as a clip, move it, trim_start, trim_end, rate, switch_take, new_take, duplicate_take (the call waits, up to 30 seconds, until the take is added; undo takes it off the clip and the file stays), remove. To edit a sub-sequence's contents open its file with editor_open_file.",
             schema!(
                 r#""action""#,
                 r#""action":{"type":"string","enum":["add","move","trim_start","trim_end","rate","switch_take","new_take","duplicate_take","remove"],"description":"What to do."},"id":{"type":"integer","description":"Sub-sequence id."},"path":{"type":"string","description":"File to add, or take to switch to."},"time":{"type":"number","description":"Seconds: where to put or trim to."},"rate":{"type":"number","description":"Playback rate of the clip."}"#
@@ -1493,7 +1549,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_select",
             "Select",
-            "Replace the selection with the given ids (none clears it). Folder, clipboard and key actions act on it.",
+            "Replace the selection with the given ids (none clears it). Folder, clipboard and key actions act on it. No undo step.",
             schema!(
                 "",
                 r#""keys":{"type":"array","items":{"type":"integer"},"description":"Key ids."},"tracks":{"type":"array","items":{"type":"integer"},"description":"Track ids."},"bindings":{"type":"array","items":{"type":"integer"},"description":"Binding ids."},"sections":{"type":"array","items":{"type":"integer"},"description":"Cut and sub-sequence ids."},"folders":{"type":"array","items":{"type":"integer"},"description":"Folder ids."},"all_keys":{"type":"boolean","description":"Every key of the unlocked tracks."}"#
@@ -1505,7 +1561,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_clipboard",
             "Copy, paste, duplicate, retime",
-            "copy, cut, paste (at `time`, default the playhead; uses the system clipboard), duplicate, delete the selection, or retime keys by dragging the `handle` at their start or end to `time`.",
+            "copy, cut, paste (at `time`, default the playhead; uses the system clipboard), duplicate, delete the selection, or retime keys by dragging the `handle` at their start or end to `time`. copy makes no undo step.",
             schema!(
                 r#""action""#,
                 r#""action":{"type":"string","enum":["copy","cut","paste","duplicate","delete","retime"],"description":"What to do."},"time":{"type":"number","description":"Seconds."},"handle":{"type":"string","enum":["start","end"],"description":"Which end retime drags (default end)."},"ids":{"type":"array","items":{"type":"integer"},"description":"Keys to retime; default the selection."}"#
@@ -1529,7 +1585,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_transport",
             "Play, pause and seek",
-            "Move the playhead or play the preview. Playback advances while the sequencer's tab is shown.",
+            "Move the playhead or play the preview. Playback advances while the sequencer's tab is shown. No undo step.",
             schema!(
                 r#""action""#,
                 r#""action":{"type":"string","enum":["play","pause","seek","step","next_cut","previous_cut"],"description":"What to do."},"time":{"type":"number","description":"Seconds, for seek."},"frames":{"type":"integer","description":"Frames to step, negative to go back."}"#
@@ -1541,7 +1597,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_view",
             "Preview, solo and view options",
-            "Editor-only state, never saved: level preview, looking through the cut camera, snapping, preview loop and speed, solo, curve display.",
+            "Editor-only state, never saved: level preview, looking through the cut camera, snapping, preview loop and speed, solo, curve display. No undo step.",
             schema!(
                 "",
                 r#""preview":{"type":"boolean","description":"Pose the level at the playhead."},"look_through_camera":{"type":"boolean","description":"Show the cut camera in the viewport."},"snap":{"type":"boolean","description":"Snap times to frames."},"loop":{"type":"boolean","description":"Loop the preview."},"speed":{"type":"number","description":"Preview speed."},"toggle_solo":{"type":"array","items":{"type":"integer"},"description":"Binding, track or folder ids."},"clear_solo":{"type":"boolean","description":"Solo nothing."},"toggle_curves":{"type":"array","items":{"type":"integer"},"description":"Track ids to show as curves or back."}"#
@@ -1553,7 +1609,7 @@ pub fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             origin,
             "sequencer_screenshot",
             "Picture of the camera output",
-            "Render what the sequence's camera sees at `time` (PNG). The level is previewed at that time while it draws, then the playhead is put back.",
+            "Render what the sequence's camera sees at `time` (PNG). The level is previewed at that time while it draws, then the playhead is put back. No undo step.",
             schema!(
                 "",
                 r#""time":{"type":"number","description":"Seconds; default the playhead."},"camera":{"type":"integer","description":"Binding id; default the camera on air."},"width":{"type":"integer","description":"64 to 3840, default 1280."},"height":{"type":"integer","description":"64 to 3840, default 720."}"#
@@ -1614,6 +1670,7 @@ mod tests {
                     let call = Call {
                         args: &args,
                         window: None,
+                        landing: Cell::new(None),
                     };
                     apply(editor, handler, &call, cx)
                 })
@@ -1729,5 +1786,394 @@ mod tests {
         assert!(run(clips::clip, json!({ "action": "add", "path": "a.nothing" })).is_err());
         run(clips::subtitle, json!({ "action": "remove", "id": line })).unwrap();
         assert!(run(clips::subtitle, json!({ "action": "remove", "id": line })).is_err());
+    }
+
+    /// The editor of a new sequence file in `dir`, once the file is read.
+    fn open(cx: &mut TestAppContext, dir: &std::path::Path) -> Entity<SequencerEditor> {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            ui::init(cx);
+            ui::themes::init(cx);
+        });
+        let path = dir.join("Steps.sequence");
+        engine_fs::virtual_fs::write_file(&path, b"{}").unwrap();
+        let editor =
+            cx.update(|cx| cx.new(|cx| SequencerEditor::new(path, "sequencer_editor", cx)));
+        wait(cx, |cx| !cx.read(|cx| editor.read(cx).model.loading));
+        editor
+    }
+
+    /// Run the editor's tasks until `done`.
+    fn wait(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the editor's task did not finish");
+    }
+
+    fn run(
+        cx: &mut TestAppContext,
+        editor: &Entity<SequencerEditor>,
+        handler: Handler,
+        args: &Json,
+    ) -> (Result<Json, String>, Option<Landing>) {
+        cx.update(|cx| {
+            editor.update(cx, |editor, cx| {
+                let call = Call {
+                    args,
+                    window: None,
+                    landing: Cell::new(None),
+                };
+                (apply(editor, handler, &call, cx), call.landing.take())
+            })
+        })
+    }
+
+    fn sequence(cx: &mut TestAppContext, editor: &Entity<SequencerEditor>) -> Arc<Sequence> {
+        cx.read(|cx| editor.read(cx).model.sequence.clone())
+    }
+
+    /// One undo takes back all that was done since `before`; redo, so that the
+    /// next call has it.
+    fn one_undo(
+        cx: &mut TestAppContext,
+        editor: &Entity<SequencerEditor>,
+        before: &Sequence,
+        what: &Json,
+    ) {
+        let after = sequence(cx, editor);
+        assert_ne!(*after, *before, "{what} changed nothing");
+        run(cx, editor, history, &json!({ "action": "undo" }))
+            .0
+            .unwrap();
+        assert_eq!(*sequence(cx, editor), *before, "one undo of {what}");
+        run(cx, editor, history, &json!({ "action": "redo" }))
+            .0
+            .unwrap();
+        assert_eq!(*sequence(cx, editor), *after, "redo of {what}");
+    }
+
+    /// Call `handler` and check that it made one step.
+    fn step(
+        cx: &mut TestAppContext,
+        editor: &Entity<SequencerEditor>,
+        handler: Handler,
+        args: Json,
+    ) -> Json {
+        let before = sequence(cx, editor);
+        let answer = run(cx, editor, handler, &args)
+            .0
+            .unwrap_or_else(|error| panic!("{args}: {error}"));
+        one_undo(cx, editor, &before, &args);
+        answer
+    }
+
+    #[gpui::test]
+    fn each_call_is_one_undo_step(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        // Without a context the project's path is not kept.
+        engine_state::EngineContext::new().set_global();
+        engine_state::set_project_path(dir.path().to_string_lossy().into_owned());
+        let child = Sequence::new("child").to_json().unwrap();
+        engine_fs::virtual_fs::write_file(&dir.path().join("child.sequence"), child.as_bytes())
+            .unwrap();
+        let editor = open(cx, dir.path());
+        let e = &editor;
+
+        // Length, level and a setting: three edits.
+        step(
+            cx,
+            e,
+            settings,
+            json!({ "duration": 12.0, "level": "a.level", "looping": true }),
+        );
+
+        // Added and named in one call.
+        let made = step(
+            cx,
+            e,
+            object,
+            json!({ "action": "add_role", "name": "Hero" }),
+        );
+        let hero = made["selection"]["bindings"][0].clone();
+        step(
+            cx,
+            e,
+            object,
+            json!({ "action": "rename", "id": hero, "name": "Lead" }),
+        );
+        let made = step(cx, e, object, json!({ "action": "add_role" }));
+        let other = made["selection"]["bindings"][0].clone();
+
+        run(cx, e, select, &json!({ "bindings": [hero] }))
+            .0
+            .unwrap();
+        let made = step(cx, e, folders, json!({ "action": "new", "name": "Cast" }));
+        let folder = made["selection"]["folders"][0].clone();
+        step(
+            cx,
+            e,
+            folders,
+            json!({ "action": "rename", "id": folder, "name": "Crew" }),
+        );
+        step(
+            cx,
+            e,
+            folders,
+            json!({ "action": "color", "id": folder, "color": "#ff0000" }),
+        );
+        run(cx, e, select, &json!({ "bindings": [other] }))
+            .0
+            .unwrap();
+        step(
+            cx,
+            e,
+            folders,
+            json!({ "action": "move_selection", "id": folder }),
+        );
+        step(cx, e, folders, json!({ "action": "remove", "id": folder }));
+
+        step(
+            cx,
+            e,
+            cuts,
+            json!({ "action": "cut", "camera": hero, "time": 0.0 }),
+        );
+        step(cx, e, cuts, json!({ "action": "split", "time": 2.0 }));
+        let read = run(cx, e, inspect, &json!({})).0.unwrap();
+        let second = read["cuts"][1]["id"].clone();
+        step(
+            cx,
+            e,
+            cuts,
+            json!({ "action": "move", "id": second, "time": 3.0 }),
+        );
+        step(
+            cx,
+            e,
+            cuts,
+            json!({ "action": "set_camera", "id": second, "camera": other }),
+        );
+        step(
+            cx,
+            e,
+            cuts,
+            json!({ "action": "dissolve", "id": second, "length": 0.5 }),
+        );
+        step(cx, e, cuts, json!({ "action": "remove", "id": second }));
+
+        let marker =
+            step(cx, e, clips::marker, json!({ "time": 1.0, "name": "beat" }))["id"].clone();
+        step(cx, e, clips::marker, json!({ "time": 2.0 }));
+        step(
+            cx,
+            e,
+            clips::marker,
+            json!({ "action": "set", "id": marker, "name": "drop" }),
+        );
+        step(
+            cx,
+            e,
+            clips::marker,
+            json!({ "action": "remove", "id": marker }),
+        );
+
+        let made = step(
+            cx,
+            e,
+            look::world,
+            json!({ "action": "add", "kind": "time_dilation" }),
+        );
+        let dilation = made["track"].clone();
+        let made = step(
+            cx,
+            e,
+            look::world,
+            json!({ "action": "set", "kind": "fade", "time": 1.0, "weight": 1.0 }),
+        );
+        let (fade, key) = (made["track"].clone(), made["key"].clone());
+        step(
+            cx,
+            e,
+            look::curve,
+            json!({ "action": "tangent", "id": key, "channel": 3, "side": "leave", "slope": 2.0 }),
+        );
+        step(
+            cx,
+            e,
+            look::curve,
+            json!({ "action": "mode", "ids": [key], "interp": "constant" }),
+        );
+        step(
+            cx,
+            e,
+            look::world,
+            json!({ "action": "remove", "kind": "time_dilation" }),
+        );
+        assert!(run(cx, e, inspect, &json!({})).0.unwrap()["world_tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["id"] != dilation));
+
+        let made = step(
+            cx,
+            e,
+            keys,
+            json!({ "action": "set", "track": fade, "time": 2.0, "value": [0.0, 0.0, 0.0, 0.5] }),
+        );
+        let later = made["key"].clone();
+        step(
+            cx,
+            e,
+            keys,
+            json!({ "action": "move", "ids": [later], "delta": 1.0 }),
+        );
+        step(
+            cx,
+            e,
+            keys,
+            json!({ "action": "offset", "ids": [later], "channel": 3, "delta": 0.25 }),
+        );
+        step(
+            cx,
+            e,
+            keys,
+            json!({ "action": "interp", "ids": [later], "interp": "linear" }),
+        );
+        let spare =
+            json!({ "action": "set", "track": fade, "time": 8.0, "value": [0.0, 0.0, 0.0, 0.1] });
+        let spare = step(cx, e, keys, spare)["key"].clone();
+        step(cx, e, keys, json!({ "action": "delete", "ids": [spare] }));
+        // A refused call leaves the selection too.
+        let selected = cx.read(|cx| e.read(cx).model.selection.clone());
+        let bad = json!({ "action": "interp", "ids": [key], "interp": "wavy" });
+        assert!(run(cx, e, keys, &bad).0.is_err());
+        assert_eq!(cx.read(|cx| e.read(cx).model.selection.clone()), selected);
+        let retime = json!({ "action": "retime", "ids": [key, later], "time": 5.0 });
+        step(cx, e, clipboard, retime);
+        run(cx, e, select, &json!({ "keys": [later] })).0.unwrap();
+        run(cx, e, clipboard, &json!({ "action": "copy" }))
+            .0
+            .unwrap();
+        step(cx, e, clipboard, json!({ "action": "paste", "time": 6.0 }));
+        // The copies start at the last of the two and reach past it.
+        run(cx, e, select, &json!({ "keys": [key, later] }))
+            .0
+            .unwrap();
+        step(cx, e, clipboard, json!({ "action": "duplicate" }));
+        step(cx, e, clipboard, json!({ "action": "delete" }));
+        run(cx, e, select, &json!({ "keys": [key] })).0.unwrap();
+        step(cx, e, clipboard, json!({ "action": "cut" }));
+
+        step(cx, e, tracks, json!({ "action": "mute", "id": fade }));
+        step(cx, e, tracks, json!({ "action": "unmute", "id": fade }));
+        step(cx, e, tracks, json!({ "action": "lock", "id": fade }));
+        // A refused call leaves the sequence as it was.
+        let before = sequence(cx, e);
+        let refused = json!({ "action": "set", "track": fade, "time": 4.0, "value": 1.0 });
+        assert!(run(cx, e, keys, &refused).0.is_err());
+        assert!(Arc::ptr_eq(&before, &sequence(cx, e)));
+        step(cx, e, tracks, json!({ "action": "unlock", "id": fade }));
+        step(cx, e, tracks, json!({ "action": "remove", "id": fade }));
+
+        let line = step(
+            cx,
+            e,
+            clips::subtitle,
+            json!({ "action": "add", "text": "Hello", "time": 1.0 }),
+        )["id"]
+            .clone();
+        step(
+            cx,
+            e,
+            clips::subtitle,
+            json!({ "action": "set", "id": line, "text": "Hi" }),
+        );
+        step(
+            cx,
+            e,
+            clips::subtitle,
+            json!({ "action": "remove", "id": line }),
+        );
+        step(cx, e, clips::subtitle, json!({ "action": "add_track" }));
+
+        step(cx, e, object, json!({ "action": "remove", "id": hero }));
+
+        let made = step(
+            cx,
+            e,
+            subsequences,
+            json!({ "action": "add", "path": "child.sequence", "time": 0.0 }),
+        );
+        let sub = made["selection"]["sections"][0].clone();
+        step(
+            cx,
+            e,
+            subsequences,
+            json!({ "action": "move", "id": sub, "time": 1.0 }),
+        );
+        step(
+            cx,
+            e,
+            subsequences,
+            json!({ "action": "rate", "id": sub, "rate": 2.0 }),
+        );
+        // A new take's step comes after the handler; the call waits for it.
+        for action in ["new_take", "duplicate_take"] {
+            let args = json!({ "action": action, "id": sub });
+            let before = sequence(cx, e);
+            let (answer, landing) = run(cx, e, subsequences, &args);
+            let landing = landing.unwrap();
+            wait(cx, |cx| sequence(cx, e) != before);
+            let answer = land(answer.unwrap(), &landing, Duration::ZERO).unwrap();
+            assert_eq!(answer["changed"], true);
+            assert_eq!(
+                answer["take"],
+                sequence(cx, e).subsequences[0].path.as_str()
+            );
+            one_undo(cx, e, &before, &args);
+        }
+        step(
+            cx,
+            e,
+            subsequences,
+            json!({ "action": "switch_take", "id": sub, "path": "child.sequence" }),
+        );
+        step(
+            cx,
+            e,
+            subsequences,
+            json!({ "action": "remove", "id": sub }),
+        );
+
+        // A refused entry is not queued.
+        wait(cx, |cx| {
+            run(cx, e, render::render, &json!({ "action": "list" }))
+                .0
+                .is_ok()
+        });
+        let bad = json!({ "action": "add", "quality": "best" });
+        assert!(run(cx, e, render::render, &bad).0.is_err());
+        let listed = run(cx, e, render::render, &json!({ "action": "list" }))
+            .0
+            .unwrap();
+        assert_eq!(listed["entries"], json!([]));
+    }
+
+    #[test]
+    fn a_take_that_does_not_land_is_said() {
+        let (done, landing) = std::sync::mpsc::channel();
+        let late = land(json!({}), &landing, Duration::ZERO).unwrap_err();
+        assert!(late.contains("not added within"), "{late}");
+        done.send(Err("no file".into())).unwrap();
+        let failed = land(json!({}), &landing, Duration::ZERO).unwrap_err();
+        assert!(failed.contains("no file"), "{failed}");
+        drop(done);
+        assert!(land(json!({}), &landing, Duration::ZERO).is_err());
     }
 }
