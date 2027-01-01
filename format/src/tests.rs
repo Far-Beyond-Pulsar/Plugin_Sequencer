@@ -448,3 +448,32 @@ fn a_file_of_numbers_no_editor_makes_does_not_panic() {
     sequence.duration = i64::MAX;
     assert!(Sequence::from_json(sequence.to_json().unwrap().as_bytes()).is_err());
 }
+
+#[test]
+fn damaged_copies_of_a_sequence_and_a_queue_never_crash_the_reader() {
+    let (mut seq, track) = with_track();
+    seq.set_key(track, 0, Value::Number(0.0)).unwrap();
+    seq.set_key(track, 4 * S, Value::Number(10.0)).unwrap();
+    let valid = seq.to_json().unwrap().into_bytes();
+    assert!(Sequence::from_json(&valid).is_ok());
+    let mut damaged = pulsar_fuzz::json(&valid);
+    damaged.extend(pulsar_fuzz::bytes(&valid, 200));
+    pulsar_fuzz::survives(&damaged, |file| {
+        if let Ok(seq) = Sequence::from_json(file) {
+            let _ = seq.to_json();
+        }
+    });
+
+    let mut queue = queue::RenderQueue::default();
+    queue.entries.push(queue::RenderEntry::new("a.sequence"));
+    let valid = queue.to_json().unwrap().into_bytes();
+    let mut damaged = pulsar_fuzz::json(&valid);
+    damaged.extend(pulsar_fuzz::bytes(&valid, 100));
+    pulsar_fuzz::survives(&damaged, |file| {
+        if let Ok(queue) = queue::RenderQueue::from_json(file) {
+            for entry in &queue.entries {
+                let _ = (entry.name(), entry.check());
+            }
+        }
+    });
+}
