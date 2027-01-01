@@ -196,6 +196,7 @@ impl SequencerEditor {
             } else {
                 IconName::NavArrowDown
             })
+            .tooltip(if collapsed { "Unfold" } else { "Fold" })
             .ghost()
             .xsmall()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -360,7 +361,7 @@ impl SequencerEditor {
             fields = fields.child(
                 div()
                     .id(("seq-value", (track as usize) * 4 + channel))
-                    .px(px(2.))
+                    .px_0p5()
                     .rounded(px(3.))
                     .text_color(color)
                     .cursor_ew_resize()
@@ -611,13 +612,14 @@ impl SequencerEditor {
         };
         let mut list = v_flex().absolute().w_full().top(px(-self.scroll));
         let lanes = layout::lanes(&self.model.sequence, &self.rows);
+        let empty = lanes.is_empty() && self.rows.filter.is_empty();
         for (index, lane) in lanes.into_iter().enumerate() {
             let row = lane.row;
             let element = h_flex()
                 .id(("seq-row", index))
                 .h(px(lane.height))
                 .w_full()
-                .pl(px(4. + f32::from(lane.depth) * 14.))
+                .pl(rems(0.25 + f32::from(lane.depth)))
                 .pr_1()
                 .gap_1()
                 .flex_shrink_0()
@@ -659,7 +661,6 @@ impl SequencerEditor {
             });
             list = list.children(child);
         }
-        let empty = self.model.sequence.bindings.is_empty();
         v_flex()
             .id("seq-names")
             .on_mouse_move(cx.listener(Self::mouse_move))
