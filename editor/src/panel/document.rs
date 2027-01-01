@@ -19,12 +19,14 @@ impl SequencerEditor {
         }
         let sequence = self.model.sequence.clone();
         self.reading_nested = true;
-        self._reload = Some(cx.in_task(
+        self._reload = Some(cx.try_in_task(
             task("Read sub-sequences"),
             move |_| model::read_nested(&sequence, sequencer_runtime::session::read),
             |editor: &mut Self, nested, cx| {
                 editor.reading_nested = false;
-                editor.model.set_nested(nested);
+                if let Ok(nested) = nested {
+                    editor.model.set_nested(nested);
+                }
                 cx.notify();
             },
         ));
@@ -36,13 +38,14 @@ impl SequencerEditor {
             return;
         };
         let path = self.model.path.clone();
-        cx.in_task(
+        cx.try_in_task(
             task("Save sequence"),
             move |_| {
                 engine_fs::virtual_fs::save_file(&path, json.as_bytes())
                     .map_err(|e| format!("{e:#}"))
             },
             |editor: &mut Self, result, cx| {
+                let result = result.unwrap_or_else(|failed| Err(failed.to_string()));
                 editor.model.saved(result);
                 cx.notify();
             },
