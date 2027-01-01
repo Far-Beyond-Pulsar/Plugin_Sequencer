@@ -188,6 +188,23 @@ fn sub_sequences_flatten_at_their_offset_and_cycles_end() {
 }
 
 #[test]
+fn a_sequence_that_names_itself_many_times_is_read_a_bounded_number_of_times() {
+    let mut parent = Sequence::new("s");
+    parent.subsequences.push(SubSequence::new(1, "loop", 0));
+    let mut reads = 0;
+    let (_, problems) = parent.flatten(&mut |_| {
+        reads += 1;
+        let mut child = Sequence::new("loop");
+        for id in 0..50 {
+            child.subsequences.push(SubSequence::new(id, "loop", 0));
+        }
+        Ok(child)
+    });
+    assert_eq!(reads, crate::nest::MAX_INCLUDED);
+    assert!(!problems.is_empty());
+}
+
+#[test]
 fn the_level_changes_freely_until_there_is_content() {
     let mut seq = Sequence::new("s");
     assert!(seq.set_level("maps/a.level"));
@@ -414,4 +431,20 @@ fn roles_keep_unique_names_and_take_a_default() {
     };
     sequence.set_target(hero, target.clone());
     assert_eq!(sequence.binding(hero).unwrap().target, target);
+}
+
+#[test]
+fn a_file_of_numbers_no_editor_makes_does_not_panic() {
+    let mut sequence = Sequence::new("hostile");
+    sequence.fps = 4_000_000_000;
+    let read = Sequence::from_json(sequence.to_json().unwrap().as_bytes()).unwrap();
+    assert!(read.ticks_per_frame() >= 1);
+    read.timecode(read.duration);
+    read.snap(read.duration);
+
+    sequence.next_id = u32::MAX;
+    assert!(Sequence::from_json(sequence.to_json().unwrap().as_bytes()).is_err());
+    sequence.next_id = 0;
+    sequence.duration = i64::MAX;
+    assert!(Sequence::from_json(sequence.to_json().unwrap().as_bytes()).is_err());
 }
