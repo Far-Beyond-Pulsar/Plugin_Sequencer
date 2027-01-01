@@ -1,9 +1,9 @@
 # Sequencer (`pulsar.sequencer`)
 
-Timelines (`.sequence` files) that animate component properties, call
+Make cutscenes and ambient animation on a timeline. Timelines (`.sequence` files) that animate component properties, call
 component methods and cut between cameras.
 
-## Using it
+## Getting started
 
 1. Create a `.sequence` file and open it.
 2. Add objects with **+ Object** (the level selection is offered first), or a role.
@@ -28,6 +28,10 @@ object that is not there yet is bound when it appears.
 
 Scripts need not poll: `SequenceStarted`, `SequenceMarker` and `SequenceEnded`
 are events of `SequencePlayerComponent`.
+
+## What you need
+
+- [Pulsar-Native](https://github.com/Far-Beyond-Pulsar/Pulsar-Native). The plugin comes with its source (`plugins/vendor/sequencer`), so there is nothing else to download. It is on by default. To turn it off for a project, add `"pulsar.sequencer" = false` under `[plugins]` in the project's `Pulsar.toml`.
 
 ## Auto-key and recording
 
@@ -55,6 +59,10 @@ with the same undo history: `list`, `new`, `inspect`, `save`, `settings`,
 `clipboard`, `history`, `transport`, `view`, `screenshot`, `record` and
 `render`. Files are opened
 with the editor's `editor_open_file`.
+
+## For developers
+
+Pulsar-Native vendors this repository as a git submodule at `plugins/vendor/sequencer`. It builds only inside a Pulsar-Native checkout.
 
 A new feature of the panel gets its tool in `editor/src/panel/mcp.rs`: a
 handler that calls the same method or `model.edit` operation as the button (or
