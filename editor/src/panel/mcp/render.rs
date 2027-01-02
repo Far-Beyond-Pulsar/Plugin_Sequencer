@@ -101,6 +101,8 @@ pub(super) fn render(
         }),
         "add" => {
             editor.queue()?;
+            // Refused before anything is queued.
+            apply_fields(&mut RenderEntry::new(""), args)?;
             let added = editor.queue_this(cx)?;
             editor.edit_queue(cx, |queue| {
                 apply_fields(&mut queue.entries[added], args)?;
@@ -133,10 +135,10 @@ pub(super) fn tools(origin: &'static str) -> [McpToolRegistration; 1] {
         origin,
         "sequencer_render",
         "Render queue",
-        "Render sequences to image sequences, WAV and MP4. The queue is the .renderqueue file beside the sequence: list, add (the open sequence), set or remove the entry at `index`. start renders the enabled entries with this program, without compiling, in a background task (the sequence must be saved); status follows it, cancel stops it. quality path_traced uses the reference path tracer (needs a Deferred pipeline).",
+        "Render sequences to image sequences, WAV and MP4. The queue is the .renderqueue file beside the sequence: list, add (the open sequence), set or remove the entry at `index`. start renders the enabled entries with this program, without compiling, in a background task (the sequence must be saved); status follows it, cancel stops it. The queue has no undo: add, set and remove write the file at once. quality path_traced uses the reference path tracer (needs a Deferred pipeline).",
         schema!(
             r#""action""#,
-            r#""action":{"type":"string","enum":["list","add","set","remove","start","cancel","status"],"description":"What to do."},"index":{"type":"integer","description":"Entry, from 0, for set and remove."},"quality":{"type":"string","enum":["draft","final","path_traced"],"description":"Sets size and samples; other arguments override them."},"output":{"type":"string","description":"Folder, project-relative or absolute."},"width":{"type":"integer"},"height":{"type":"integer"},"fps":{"type":"integer","description":"0: the sequence's."},"first_frame":{"type":"integer"},"last_frame":{"type":"integer","description":"-1: to the end."},"samples":{"type":"integer","description":"Moments a frame."},"paths_per_pixel":{"type":"integer","description":"For path_traced."},"enabled":{"type":"boolean"},"audio":{"type":"boolean"},"video":{"type":"boolean"},"exr":{"type":"boolean"},"overwrite":{"type":"boolean"}"#
+            r#""action":{"type":"string","enum":["list","add","set","remove","start","cancel","status"],"description":"What to do."},"index":{"type":"integer","description":"Entry, from 0, for set and remove."},"quality":{"type":"string","enum":["draft","final","path_traced"],"description":"Sets size and samples; other arguments override them."},"output":{"type":"string","description":"Folder, project-relative or absolute."},"width":{"type":"integer","description":"Picture width in pixels."},"height":{"type":"integer","description":"Picture height in pixels."},"fps":{"type":"integer","description":"0: the sequence's."},"first_frame":{"type":"integer","description":"First frame to render."},"last_frame":{"type":"integer","description":"-1: to the end."},"samples":{"type":"integer","description":"Moments a frame."},"paths_per_pixel":{"type":"integer","description":"For path_traced."},"enabled":{"type":"boolean","description":"Whether start renders this entry."},"audio":{"type":"boolean","description":"Also write the sound as WAV."},"video":{"type":"boolean","description":"Also encode an MP4 (needs ffmpeg)."},"exr":{"type":"boolean","description":"Also write linear EXR frames."},"overwrite":{"type":"boolean","description":"Render finished frames again."}"#
         ),
         Annotations::DESTRUCTIVE,
         on_editor!(render),

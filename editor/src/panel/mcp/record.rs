@@ -45,7 +45,7 @@ pub(super) fn tools(origin: &'static str) -> [McpToolRegistration; 1] {
         origin,
         "sequencer_record",
         "Auto-key and recording",
-        "auto_key (on): edits of bound objects in the level set keys at the playhead. arm `bindings` for a take, then start (after `countdown` seconds the sequence runs from the playhead and records the armed objects: a camera follows the viewport camera, anything else is sampled as it is dragged), stop keeps the take as one undo step, discard drops it.",
+        "auto_key (on): edits of bound objects in the level set keys at the playhead. arm `bindings` for a take, then start (after `countdown` seconds the sequence runs from the playhead and records the armed objects: a camera follows the viewport camera, anything else is sampled as it is dragged), stop, or the end of the sequence, keeps the take as one undo step, discard drops it. The other actions make none.",
         schema!(
             r#""action""#,
             r#""action":{"type":"string","enum":["auto_key","arm","start","stop","discard","status"],"description":"What to do."},"on":{"type":"boolean","description":"For auto_key and arm."},"bindings":{"type":"array","items":{"type":"integer"},"description":"Binding ids, for arm."},"countdown":{"type":"number","description":"Seconds before the take, default 3."}"#

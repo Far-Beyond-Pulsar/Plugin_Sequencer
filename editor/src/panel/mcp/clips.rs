@@ -12,20 +12,23 @@ use serde_json::{json, Map, Value as Json};
 
 use super::{
     at, binding, flag, id, ids, need, number, on_editor, seconds, select_only, text, time, tool,
-    track, unknown, Call,
+    track, unknown, Call, Part,
 };
 use crate::panel::clips::{add_asset_clip, asset_length, project_path};
 use crate::panel::SequencerEditor;
 use crate::selection::Selection;
 
-/// The clips or lines of a track, for `sequencer_inspect`.
-pub(super) fn describe_track(data: &TrackData, out: &mut Map<String, Json>) {
+/// The clips or lines of a track, for `sequencer_inspect`: those `part` lists,
+/// and how many there are when that is not all of them.
+pub(super) fn describe_track(data: &TrackData, out: &mut Map<String, Json>, part: &mut Part) {
     match data {
         TrackData::Clips { driver, clips } => {
             out.insert("kind".into(), json!("clips"));
             out.insert("driver".into(), json!(driver));
+            let all = clips.len();
             let clips: Vec<Json> = clips
                 .iter()
+                .filter(|c| part.span(c.start, c.length))
                 .map(|c| {
                     json!({
                         "id": c.id,
@@ -43,12 +46,17 @@ pub(super) fn describe_track(data: &TrackData, out: &mut Map<String, Json>) {
                     })
                 })
                 .collect();
+            if clips.len() < all {
+                out.insert("clip_count".into(), json!(all));
+            }
             out.insert("clips".into(), json!(clips));
         }
         TrackData::Subtitles(lines) => {
             out.insert("kind".into(), json!("subtitles"));
+            let all = lines.len();
             let lines: Vec<Json> = lines
                 .iter()
+                .filter(|l| part.span(l.start, l.length))
                 .map(|l| {
                     json!({
                         "id": l.id,
@@ -60,6 +68,9 @@ pub(super) fn describe_track(data: &TrackData, out: &mut Map<String, Json>) {
                     })
                 })
                 .collect();
+            if lines.len() < all {
+                out.insert("line_count".into(), json!(all));
+            }
             out.insert("lines".into(), json!(lines));
         }
         TrackData::Property { .. } | TrackData::Events(_) => {}
@@ -432,7 +443,7 @@ pub(super) fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             "drivers lists what can be on clips. add_track (of a driver), add (an asset file at `time`), move, trim_start, trim_end, slip (the content inside the clip), set (rate, looping, eases, params), split (the blade, at `time`; `ids` or all under it), remove. Clips that overlap crossfade.",
             schema!(
                 r#""action""#,
-                r#""action":{"type":"string","enum":["drivers","add_track","add","move","trim_start","trim_end","slip","set","split","remove"],"description":"What to do."},"id":{"type":"integer","description":"Clip id."},"ids":{"type":"array","items":{"type":"integer"},"description":"Clips to split; all under `time` without it."},"driver":{"type":"string","description":"A driver name from drivers."},"path":{"type":"string","description":"Asset file, project relative."},"track":{"type":"integer","description":"Track to add to."},"binding":{"type":"integer","description":"Object or role of a new track; omit for the sequence."},"time":{"type":"number","description":"Seconds."},"length":{"type":"number","description":"Seconds; default the asset's."},"seconds":{"type":"number","description":"How far to slip."},"rate":{"type":"number"},"looping":{"type":"boolean"},"ease_in":{"type":"number","description":"Seconds."},"ease_out":{"type":"number","description":"Seconds."},"params":{"type":"object","description":"Named values kept on the clip."}"#
+                r#""action":{"type":"string","enum":["drivers","add_track","add","move","trim_start","trim_end","slip","set","split","remove"],"description":"What to do."},"id":{"type":"integer","description":"Clip id."},"ids":{"type":"array","items":{"type":"integer"},"description":"Clips to split; all under `time` without it."},"driver":{"type":"string","description":"A driver name from drivers."},"path":{"type":"string","description":"Asset file, project relative."},"track":{"type":"integer","description":"Track to add to."},"binding":{"type":"integer","description":"Object or role of a new track; omit for the sequence."},"time":{"type":"number","description":"Seconds."},"length":{"type":"number","description":"Seconds; default the asset's."},"seconds":{"type":"number","description":"How far to slip."},"rate":{"type":"number","description":"Playback rate of the clip."},"looping":{"type":"boolean","description":"Whether the content repeats to fill the clip."},"ease_in":{"type":"number","description":"Seconds."},"ease_out":{"type":"number","description":"Seconds."},"params":{"type":"object","description":"Named values kept on the clip."}"#
             ),
             Annotations::WRITES,
             on_editor!(clip),
@@ -444,7 +455,7 @@ pub(super) fn tools(origin: &'static str) -> Vec<McpToolRegistration> {
             "add_track, add (text, speaker, time, length), set, remove. In a game a line is on screen while the playhead is over it.",
             schema!(
                 r#""action""#,
-                r#""action":{"type":"string","enum":["add_track","add","set","remove"],"description":"What to do."},"id":{"type":"integer","description":"Subtitle id."},"track":{"type":"integer","description":"Subtitle track to add to."},"text":{"type":"string"},"speaker":{"type":"string"},"time":{"type":"number","description":"Seconds."},"length":{"type":"number","description":"Seconds; default 2."},"safe_area":{"type":"number","description":"Fraction of the screen kept clear, 0 to 0.25."}"#
+                r#""action":{"type":"string","enum":["add_track","add","set","remove"],"description":"What to do."},"id":{"type":"integer","description":"Subtitle id."},"track":{"type":"integer","description":"Subtitle track to add to."},"text":{"type":"string","description":"The line shown."},"speaker":{"type":"string","description":"Who says it."},"time":{"type":"number","description":"Seconds."},"length":{"type":"number","description":"Seconds; default 2."},"safe_area":{"type":"number","description":"Fraction of the screen kept clear, 0 to 0.25."}"#
             ),
             Annotations::WRITES,
             on_editor!(subtitle),
