@@ -534,7 +534,7 @@ mod tests {
             (second_clip.start, second_clip.offset, second_clip.length),
             (3 * S, S, 3 * S)
         );
-        assert_eq!(clip(&seq, id).local_seconds(3 * S - 1) < 1.0, true);
+        assert!(clip(&seq, id).local_seconds(3 * S - 1) < 1.0);
         assert_eq!(second_clip.local_seconds(3 * S), 1.0);
     }
 
