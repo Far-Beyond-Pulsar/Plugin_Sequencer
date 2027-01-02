@@ -35,7 +35,6 @@ ui_keybindings = { workspace = true }
 pulsar_install_layout = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 ui_gpu_canvas = { workspace = true }
-pulsar_reflection = { workspace = true }
 pulsar_scenedb = { workspace = true }
 pulsar_scene_model = { workspace = true }
 pulsar_world_registry = { workspace = true }
