@@ -53,6 +53,10 @@ impl Loader {
     /// Those that arrived since the last call.
     pub fn take(&self) -> Vec<(String, Loaded)> {
         let mut files = self.files();
+        #[expect(
+            clippy::needless_collect,
+            reason = "the files are removed from the map the filter reads"
+        )]
         let done: Vec<String> = files
             .iter()
             .filter(|(_, loaded)| loaded.is_some())
