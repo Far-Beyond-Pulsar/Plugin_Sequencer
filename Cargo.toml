@@ -2,6 +2,8 @@
 name = "sequencer_plugin"
 version = "0.1.0"
 edition = "2021"
+authors = ["Far Beyond Pulsar"]
+repository = "https://github.com/Far-Beyond-Pulsar/Plugin_Sequencer"
 publish = false
 license = "MPL-2.0"
 description = "Sequencer (`pulsar.sequencer`): the plugin's root crate, the one place it registers what it contributes"
