@@ -1132,6 +1132,14 @@ fn settings(
     if level.is_some() && editor.model.sequence.level_locked() {
         return Err("the level is fixed once the sequence has content".into());
     }
+    let duration = number(args, "duration");
+    let frame = editor.model.sequence.ticks_per_frame();
+    if duration.is_some_and(|d| seconds_to_ticks(d) < frame) {
+        return Err(format!(
+            "`duration` is in seconds and at least one frame ({}). Nothing was changed.",
+            seconds(frame)
+        ));
+    }
     editor.model.begin_group();
     if let Some(level) = level {
         let level = level.replace('\\', "/");
@@ -1151,7 +1159,7 @@ fn settings(
             });
         }
     }
-    if let Some(duration) = number(args, "duration") {
+    if let Some(duration) = duration {
         let by = seconds_to_ticks(duration) - editor.model.sequence.duration;
         editor.resize(by);
     }
@@ -1684,6 +1692,11 @@ mod tests {
         assert!(run(object, json!({ "action": "add_spawned", "class": "Nope" })).is_err());
         run(clips::marker, json!({ "time": 1.0, "name": "beat" })).unwrap();
         run(settings, json!({ "duration": 8.0, "looping": true })).unwrap();
+        // Shorter than a frame is refused, and nothing else of the call is done.
+        for duration in [-1.0, 0.0, 0.001] {
+            let refused = run(settings, json!({ "duration": duration, "looping": false }));
+            assert!(refused.unwrap_err().contains("one frame"), "{duration}");
+        }
         run(folders, json!({ "action": "new", "name": "Cast" })).unwrap();
         run(
             cuts,
