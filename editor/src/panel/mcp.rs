@@ -1608,7 +1608,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let mut run = |handler: Handler, args: Json| {
+        let run = |handler: Handler, args: Json| {
             cx.update(|cx| {
                 editor.update(cx, |editor, cx| {
                     let call = Call {
